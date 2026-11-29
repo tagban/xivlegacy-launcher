@@ -52,3 +52,8 @@ void xcl_stream_reset(int stream);
 /* Writes the report for these guest registers (NULL: none) to fd. Async-signal tolerant: no
  * allocation, only snprintf and write. */
 void xcl_report(int fd, const Guest* g);
+/* The report's dump of one Lua coroutine (lua_State at L, Coco's fields below it), if L looks like
+ * one: 1, else 0. The test client's `luastate <hex>`. */
+int xcl_lua_report(int fd, uint32_t L);
+/* Logs "<what>: guest return addresses on the stack: ..." (up to 16, from esp up). */
+void xcl_log_returns(const char* what, uint32_t esp);

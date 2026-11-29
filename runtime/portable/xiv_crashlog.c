@@ -1134,6 +1134,107 @@ static void explain(int fd, const char* what, uint32_t a, uint32_t now)
     }
 }
 
+/* The game's Lua is 5.1 with Coco: every coroutine runs on a Win32 fiber of its own (lua_newcthread
+ * 0xDCEF60 makes it with CreateFiberEx(coco_main 0xDCEF10, L)), and its fiber handle, the fiber that
+ * resumed it and the resume's argument count sit just below the lua_State (L-0x10, L-0xC, L-8).
+ * coco_main starts the coroutine's function at L->top - (nargs + 1) slots. Two crashes in Ul'dah
+ * (2026-11-21 after a !goto, 2026-11-23 walking by the Coliseum) died starting one: that slot held a
+ * table whose metatable was already freed (luaD_precall -> luaD_tryfuncTM -> luaT_gettmbyobj ->
+ * luaH_getstr). A lua_State in a register (esi there) or on the stack: its state, for the next one.
+ * lua_State: tt +4 (8 = thread), status +6, top +8, base +0xC, l_G +0x10, ci +0x14, stack_last +0x1C,
+ * stack +0x20, base_ci +0x28, errorJmp +0x70. TValue: 16 bytes, tt at +8. CallInfo: 24 bytes
+ * (base, func, top, savedpc, nresults, tailcalls). */
+static int lua_state_like(uint32_t L)
+{
+    if (L < 0x10000u || !readable(L - 0x10) || !readable(L + 0x74) || rd8(L + 4) != 8)
+        return 0;
+    uint32_t top = rd32(L + 8), base = rd32(L + 0xC), stack = rd32(L + 0x20), last = rd32(L + 0x1C);
+    return readable(rd32(L + 0x10)) && stack && readable(stack) && stack <= base && base <= top && top <= last + 16 * 8 &&
+        readable(rd32(L + 0x28));
+}
+
+static const char* lua_type_name(uint32_t tt)
+{
+    static const char* const n[] = { "nil", "boolean", "lightuserdata", "number", "string", "table", "function", "userdata",
+        "thread", "proto", "upval" };
+    return tt < sizeof n / sizeof n[0] ? n[tt] : "?";
+}
+
+static void lua_slot(int fd, const char* what, uint32_t o, uint32_t now)
+{
+    if (!readable(o) || !readable(o + 12))
+    {
+        out(fd, "    %s %08x: not readable\n", what, o);
+        return;
+    }
+    uint32_t v = rd32(o), tt = rd32(o + 8);
+    out(fd, "    %s %08x: %s (%u) %08x %08x", what, o, lua_type_name(tt), tt, v, rd32(o + 4));
+    if (tt >= 4 && tt <= 8)
+    {
+        /* a collectable: its header (next, tt, marked) and, for a table or userdata, its metatable */
+        if (!readable(v) || !readable(v + 12))
+            out(fd, " -> not readable");
+        else
+        {
+            uint32_t mt = (tt == 5 || tt == 7) ? rd32(v + 8) : 0;
+            out(fd, " -> tt %u marked %02x", rd8(v + 4), rd8(v + 5));
+            if (mt)
+                out(fd, " metatable %08x%s", mt, !readable(mt) ? " (not readable)" : rd8(mt + 4) != 5 ? " (not a table)" : "");
+        }
+    }
+    out(fd, "\n");
+    if (tt >= 4 && tt <= 8)
+        explain(fd, "     value", v, now);
+}
+
+static void lua_report(int fd, uint32_t L, const char* where, uint32_t now)
+{
+    uint32_t top = rd32(L + 8), base = rd32(L + 0xC), ci = rd32(L + 0x14), stack = rd32(L + 0x20), base_ci = rd32(L + 0x28);
+    uint32_t nargs = rd32(L - 8);
+    out(fd, "[crashlog] lua_State %08x (%s): status %u, stack %08x base %08x top %08x (%d slots), ci %08x (%d deep), errorJmp %08x\n",
+        L, where, rd8(L + 6), stack, base, top, (int)(top - stack) / 16, ci, ci >= base_ci ? (int)(ci - base_ci) / 24 : -1,
+        rd32(L + 0x70));
+    out(fd, "  Coco: fiber %08x, resumed from %08x, nargs %d: coco_main starts the slot at top - %d\n", rd32(L - 0x10), rd32(L - 0xC),
+        (int)nargs, (int)(nargs + 1));
+    if (readable(ci) && readable(ci + 20))
+        out(fd, "  ci: base %08x func %08x top %08x savedpc %08x nresults %d\n", rd32(ci), rd32(ci + 4), rd32(ci + 8), rd32(ci + 12),
+            (int)rd32(ci + 16));
+    /* the bottom of the stack, then up to 12 slots below top */
+    uint32_t from = top - stack > 12 * 16 ? top - 12 * 16 : stack;
+    if (from != stack)
+        lua_slot(fd, "slot 0", stack, now);
+    for (uint32_t o = from; o < top; o += 16)
+    {
+        char what[40];
+        snprintf(what, sizeof what, "%sslot %d", o == top - (nargs + 1) * 16 ? "start " : "", (int)(o - stack) / 16);
+        lua_slot(fd, what, o, now);
+    }
+    if (nargs < 64 && top - (nargs + 1) * 16 < from)
+        lua_slot(fd, "start slot (below those)", top - (nargs + 1) * 16, now);
+}
+
+void xcl_log_returns(const char* what, uint32_t esp)
+{
+    char line[400];
+    int n = snprintf(line, sizeof line, "%s: guest return addresses on the stack:", what);
+    int found = 0;
+    for (uint32_t i = 0; i < 1024 && found < 16 && readable(esp + 4 * i); ++i)
+    {
+        uint32_t r = rd32(esp + 4 * i);
+        if (is_return(r) && n < (int)sizeof line - 12)
+            n += snprintf(line + n, sizeof line - (size_t)n, " %08x", r), ++found;
+    }
+    rt_log("%s\n", line);
+}
+
+int xcl_lua_report(int fd, uint32_t L)
+{
+    if (!lua_state_like(L))
+        return 0;
+    lua_report(fd, L, "asked", (uint32_t)plat_wall_ms());
+    return 1;
+}
+
 void xcl_report(int fd, const Guest* g)
 {
     uint32_t now = (uint32_t)plat_wall_ms();
@@ -1169,6 +1270,29 @@ void xcl_report(int fd, const Guest* g)
             uint32_t v = rd32(g->esp + 4 * i);
             if (!in_text(v))
                 explain(fd, what, v, now);
+        }
+        /* a Lua coroutine the crash was working on (the registers first, then the stack's words) */
+        uint32_t seen[4] = { 0 };
+        unsigned nseen = 0;
+        for (unsigned i = 0; i < sizeof regs / sizeof regs[0] + 32 && nseen < 4; ++i)
+        {
+            int reg = i < sizeof regs / sizeof regs[0];
+            uint32_t at = g->esp + 4 * (i - (reg ? 0 : sizeof regs / sizeof regs[0]));
+            if (!reg && !readable(at))
+                break;
+            uint32_t L = reg ? regs[i].v : rd32(at);
+            int dup = 0;
+            for (unsigned k = 0; k < nseen; ++k)
+                dup |= seen[k] == L;
+            if (dup || !lua_state_like(L))
+                continue;
+            seen[nseen++] = L;
+            char where[24];
+            if (reg)
+                snprintf(where, sizeof where, "%s", regs[i].name);
+            else
+                snprintf(where, sizeof where, "[esp+%02x]", at - g->esp);
+            lua_report(fd, L, where, now);
         }
     }
     if (g && g_rdata_hi && drain_code_ok())

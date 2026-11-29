@@ -476,6 +476,7 @@ typedef struct LuaCatch
 {
     jmp_buf jb;
     Guest regs;              /* the guest as at the call: put back when a throw lands here */
+    uint32_t L;              /* the lua_State of the protected call (the error message is at its top) */
     struct LuaCatch* outer;
 } LuaCatch;
 static _Thread_local LuaCatch* t_lua_catch;
@@ -507,6 +508,7 @@ static void hook_lua_protected(Guest* g)
     wr32(L + 0x70, lj);
     LuaCatch c;
     c.regs = *g;
+    c.L = L;
     c.outer = t_lua_catch;
     t_lua_catch = &c;
     if (!setjmp(c.jb))
@@ -545,7 +547,17 @@ void xiv_lua_throw(Guest* g, uint32_t code, uint32_t nargs, uint32_t args)
     (void)g;
     if (code != 0xE06D7363u || !t_lua_catch || !throws_lua_longjmp(nargs, args))
         return;
-    rt_log("[lua] script error: back to its protected call\n");
+    /* the error object is on top of the stack (lua_State top +8; TValue 16 bytes, tt at +8): a string's
+     * text (TString: len +12, chars +16) says which script and line failed */
+    uint32_t L = t_lua_catch->L, top = L ? rd32(L + 8) : 0, s = top ? rd32(top - 16) : 0;
+    if (top && rd32(top - 16 + 8) == 4 && s && gwin_is_committed(s) && gwin_is_committed(s + 16))
+    {
+        uint32_t len = rd32(s + 12);
+        rt_log("[lua] script error: %.*s; back to its protected call\n", (int)(len < 300 ? len : 300),
+            (const char*)GUEST_PTR(s + 16));
+    }
+    else
+        rt_log("[lua] script error: back to its protected call\n");
     longjmp(t_lua_catch->jb, 1);
 }
 
