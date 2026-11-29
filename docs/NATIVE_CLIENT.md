@@ -213,7 +213,8 @@ covers the display only at the display's own size, or with `XIVLEGACY_FULLSCREEN
   (0xA60B20). A listener destroyed without taking itself out of that vector is left there, with the
   bare IActorListener vtable (slot 0 = `_purecall`) or no vtable once its block is reused. The call
   crashed the delete batch of in-place cutscenes and talks (launcher #64). patches.json makes the
-  loop skip a listener whose vtable is outside .rdata or whose first slot is `_purecall`.
+  loop skip a listener that isn't a pointer (outside 0x10000..0x80000000), whose vtable is outside
+  .rdata or whose first slot is `_purecall`.
 - A FATAL or crash also logs who freed what the registers point into, the drain's batches and the
   last game packets. Crash frames name the return address, not the faulting function: check which
   call sits before "+ N" in the host disassembly. `watch <hex address> [bytes]` on the control fifo
