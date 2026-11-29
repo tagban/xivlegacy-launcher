@@ -10,6 +10,7 @@
 #include "k32.h"
 #include "pe.h"
 #include "thunk.h"
+#include "xiv_crashlog.h"
 
 #define ERROR_FILE_NOT_FOUND 2u
 #define ERROR_INSUFFICIENT_BUFFER 122u
@@ -50,6 +51,9 @@ static void sh_UnhandledExceptionFilter(Guest* g)
 {
     uint32_t rec = ARG(0) ? rd32(ARG(0)) : 0;
     rt_log("[recomp] UnhandledExceptionFilter: code %08x at %08x\n", rec ? rd32(rec) : 0, rec ? rd32(rec + 12) : 0);
+    /* who got here: c000000d is the CRT's invalid-parameter end (_invalid_parameter_noinfo 0x9D22B4),
+     * whose caller only the stack names (launcher #59) */
+    xcl_log_returns("[recomp] UnhandledExceptionFilter", g->esp);
     RET(1, 1); /* EXCEPTION_EXECUTE_HANDLER */
 }
 

@@ -700,6 +700,7 @@ static void stall_later(void* arg)
  *   stallbg <delay> <ms>    the same, from another thread after delay ms (a hitch during a look)
  *   lag <hold> <period> <s> hold the lock hold ms out of every period ms for s seconds (a slow PC)
  *   wheel <notches> [count] mouse wheel turns, count times
+ *   luastate <hex L>        a Lua coroutine's state, as a crash report shows it (xiv_crashlog.c)
  *   walkto X Z [stop] [near SX SZ], walkpath FILE [stop] [near SX SZ], walkstop, walkwhere: walk.c */
 static void control_thread(void* arg)
 {
@@ -932,6 +933,13 @@ static void control_thread(void* arg)
                         }
                         printf("\n");
                     }
+            }
+            else if (!strncmp(line, "luastate ", 9))
+            {
+                unsigned a = 0;
+                if (sscanf(line + 9, "%x", &a) == 1 && !xcl_lua_report(1, a))
+                    printf("[luastate] %08x is not a lua_State\n", a);
+                fflush(stdout);
             }
             else if (!strncmp(line, "pokef ", 6))
             {
