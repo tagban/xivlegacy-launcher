@@ -14,7 +14,7 @@ rendering; performance is the work now.
 | Where | What |
 |---|---|
 | `discovery/`, `tools/discover.py` | Ghidra (11.3, Jython) finds every function: the per-build metadata in `meta/` (addresses only) |
-| `meta/ffxivgame.<build>.patches.json` | instruction patches applied before translation (the 2012 clock pin and two crash guards, as Garlemald Client and Seventh Umbral patch the exe; the action bar shown outside active mode, a more solid chat window and the profanity filter off by default; the camera distance clamp compares against the camera's own float limit, so Monster Mode can scale it) |
+| `meta/ffxivgame.<build>.patches.json` | instruction patches applied before translation (the 2012 clock pin and three crash guards, as Garlemald Client and Seventh Umbral patch the exe; the action bar shown outside active mode, a more solid chat window and the profanity filter off by default; the camera distance clamp compares against the camera's own float limit, so Monster Mode can scale it) |
 | `crates/recomp` | the recompiler: x86 + x87 + SSE/SSE2/MMX to C, `generated/c/` |
 | `runtime/portable/` | the Windows the game sees: kernel32, user32 (SDL3 windows, input, COMCTL32 subclassing), ws2_32, ole32, registry, file system mounts, fibers, XAudio2 2.4 (SDL3 audio), DirectInput/XInput, WinHTTP, D3D9 + D3DX |
 | `runtime/portable/d3d9.c` | Direct3D 9: objects, state, state blocks, resources; hands draws to `gfx9.h` |
@@ -209,6 +209,11 @@ covers the display only at the display's own size, or with `XIVLEGACY_FULLSCREEN
   on. patches.json makes 0x616F90 call 0x610D30, so the check covers both. An actor freed while still in
   that map is logged with the stack that frees it (`[actors] ... freed while still in its world's
   id map`).
+- An actor's base destructor (0xA60F30) tells each listener in its vector at +0x4C that it is going
+  (0xA60B20). A listener destroyed without taking itself out of that vector is left there, with the
+  bare IActorListener vtable (slot 0 = `_purecall`) or no vtable once its block is reused. The call
+  crashed the delete batch of in-place cutscenes and talks (launcher #64). patches.json makes the
+  loop skip a listener whose vtable is outside .rdata or whose first slot is `_purecall`.
 - A FATAL or crash also logs who freed what the registers point into, the drain's batches and the
   last game packets. Crash frames name the return address, not the faulting function: check which
   call sits before "+ N" in the host disassembly. `watch <hex address> [bytes]` on the control fifo

@@ -50,6 +50,16 @@
       "va": "0x00616F93",
       "bytes": "8BCEE8969DFFFF85C07522EB1C90909090909090909090909090909090909090909090909090909090",
       "why": "the camera's 'no lock target' test (0x616F90, asked by SetContext 0x618650 and the camera update at 0x619BC2) inlines the lock target lookup of 0x610D30 (the world's +0x70 TargetActor, its id at +0x134, found in the world's id map). 0x610D30 is checked by the actor_lookup hook (anything but a live CharaActor is not found); this copy wasn't. Its id is 0xC0000000 when nothing is locked, and the map can hold a BgObjActor or WeaponActor under that id, so the test said a target was locked, the camera went into a lock context, and that context's own (checked) lookup found nothing: it skipped its update every frame and the camera stayed where it was while the player ran on (Windows 0.1.26, Ul'dah). Call 0x610D30 instead (mov ecx, esi; call; test eax, eax; jne 0x616FC0; jmp 0x616FBC; nops), so both ask the same checked lookup."
+    },
+    {
+      "va": "0x00A60B4E",
+      "bytes": "73228B0F8B013D00E0F30072123D32402601730B8B1081FA4D369D00750B90",
+      "why": "an actor's destructor (0x6325E0 -> 0x7CED70 -> the base Actor destructor 0xA60F30) tells each listener in its vector at +0x4C (0xA60B20: call [[listener]] with the actor) that it is going. A listener destroyed without taking itself out of that vector is still in it: its vtable is the bare IActorListener one (0xFBA37C, slot 0 = _purecall 0x9D364D) or, once the block is reused, no vtable at all, and the call crashed the client in the delete batch of an in-place cutscene or a talk (launcher #64: purecall at Nogeloix, a call to 0 at the Ascilia echo). Skip a listener whose vtable is not in .rdata (0xF3E000..0x1264032) or whose slot 0 is _purecall; the call itself moved to the padding at 0xA60B77 to make room. The loop now leaves on edi >= end (jae for je), since the two vector range checks it replaced (calls to 0x9D22B4) no longer catch a vector that shrank during a call."
+    },
+    {
+      "va": "0x00A60B77",
+      "bytes": "55FFD2EBF1",
+      "why": "the rest of the 0xA60B4E patch, in the padding after 0xA60B20's ret: push ebp; call edx (the live listener); jmp 0xA60B6D (the next one)"
     }
   ]
 }
