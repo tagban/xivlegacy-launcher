@@ -29,7 +29,7 @@ rendering; performance is the work now.
 python3 tools/discover.py --game "<1.23b install>"            # once per build: meta/*.meta.json
 target/release/xivlegacy-recomp recomp --meta meta/ffxivgame.2012.09.19.0001.meta.json \
     --image generated/images/2012.09.19.0001/ffxivgame.exe --retail generated/images/2012.09.19.0001/ffxivgame.exe \
-    --out generated/c --all --patches meta/ffxivgame.2012.09.19.0001.patches.json --hooks streamlog=0x4e7290,replace_lua_protected=0xdcf140,actor_lookup=0x610d55,camera_follow=0x6163a6
+    --out generated/c --all --patches meta/ffxivgame.2012.09.19.0001.patches.json --hooks streamlog=0x4e7290,replace_lua_protected=0xdcf140,actor_lookup=0x610d55,camera_follow=0x6163a6,texture_bind=0xc1d4a8
 python3 tools/build.py boot
 build/boot "<1.23b install>" <56-character session id>
 ```
@@ -135,6 +135,7 @@ covers the display only at the display's own size, or with `XIVLEGACY_FULLSCREEN
 | `MTL_DEBUG_LAYER=1` | Metal's API validation |
 | `XIVLEGACY_MONSTERCAM=0` / `=2` | Monster Mode camera: off (a person's distances for any body) / log each body and its scale (`[monstercam]`) |
 | `XIVLEGACY_ACTORLOOKUP=0` | Leave the camera's actor-by-id lookups unchecked (the `[actors] id lookup` check, `actor_lookup` hook): to rule it out |
+| `XIVLEGACY_TEXCHECK=0` | Leave the material texture binds unchecked (the `[textures]` check, `texture_bind` hook): to rule it out |
 | `XIVLEGACY_MONSTERICONS=0` / `=<id>:<icon>,...` | Monster Mode hotbar icons: keep the game's "Undefined" placeholder / set icons by hand, to try one (`[monstericons]`) |
 | `XIVLEGACY_MONSTERPOINTS=0` / `=<id>` | Monster Points and the monster vendors' shop pack 5124: leave the money and shop sheets alone / name another unused money id instead of 1000124, to try one (`[monsterpoints]`) |
 
@@ -215,6 +216,15 @@ covers the display only at the display's own size, or with `XIVLEGACY_FULLSCREEN
   crashed the delete batch of in-place cutscenes and talks (launcher #64). patches.json makes the
   loop skip a listener that isn't a pointer (outside 0x10000..0x80000000), whose vtable is outside
   .rdata or whose first slot is `_purecall`.
+- A mesh draw binds its material's textures in 0xC1D460, once per sampler: the texture is +0x14 of a
+  handle (the sampler's own, or one of the draw's by slot), and the device's bind (0xB9F840 ->
+  0x41BEE0) reads +0x34 of it. Once (launcher #76, Tab-targeting while walking in Gridania) the
+  texture was 0x4C544556, the bytes `VETL`: the magic number of a LightEnv (vtable 0x10D577C, magic at
+  +4): the handle, or the draw that listed it, had been freed and its memory given to a LightEnv while
+  still drawn. What freed it is not known yet. The recompiler's hook at 0xC1D4A8 (`--hooks
+  texture_bind=0xc1d4a8`, module ABI 8) binds the default texture instead of one that isn't a readable
+  object, and logs it with the handle, the sampler, the draw and any recorded free of them
+  (`[textures] texture ... the default texture instead`).
 - A FATAL or crash also logs who freed what the registers point into, the drain's batches and the
   last game packets. Crash frames name the return address, not the faulting function: check which
   call sits before "+ N" in the host disassembly. `watch <hex address> [bytes]` on the control fifo
