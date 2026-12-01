@@ -40,6 +40,9 @@ void xcl_cast_check(Guest* g);
 /* The recompiler's hook after the actor lookup by id in 0x610D30 (--hooks actor_lookup=0x610d55):
  * an actor that is no longer one, or whose memory is gone, comes back as not found. */
 void xcl_actor_lookup(Guest* g);
+/* The recompiler's hook in 0xC1D460, a material's texture bound for a draw (--hooks texture_bind=0xc1d4a8):
+ * a texture that is no longer an object (its handle freed and reused) becomes the default texture. */
+void xcl_texture_bind(Guest* g);
 
 /* LeaveCriticalSection by the game: notes the game allocator's own allocations. */
 void xcl_note_leave_cs(uint32_t esp, uint32_t esi);

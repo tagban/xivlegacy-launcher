@@ -1134,6 +1134,58 @@ static void explain(int fd, const char* what, uint32_t a, uint32_t now)
     }
 }
 
+/* 0xC1D460 binds one texture of a material for a draw. The Dw renderer draws a mesh through 0xC13770
+ * -> 0xC13140 -> 0xC0F7F0, which calls 0xC1D460 once per sampler of the draw's material (draw +0x24;
+ * 12-byte entries at its +0x98, count at its +0x47). The texture is +0x14 of a handle: the sampler's
+ * own (entry +0) or, by the entry's slot (+9), one of the draw's ([draw + 0x2C][slot], count at draw
+ * +0x48). It goes to 0xC0EFA0 (0xC0F330 for vertex textures), and through the device's slot 8 (0xB9F840
+ * -> 0x418410 -> 0x41BEE0) the game reads +0x34 of it, the D3D texture; 0 there means the default
+ * texture [0x1329870]. A texture is an object (0x418BF0 makes one: 0x58 bytes, vtable 0xF57E3C).
+ * Launcher #76: walking in Gridania with Tab, the texture was 0x4C544556, the bytes 'VETL', the magic
+ * number of a LightEnv (0xC327A0: vtable 0x10D577C, magic at +4): the handle's memory had been given to
+ * a LightEnv, so the handle, or the draw that listed it, was freed while still drawn. Reading +0x34
+ * of it crashed (SIGBUS at 0x4C54458A). The recompiler's hook at 0xC1D4A8, where both paths have
+ * stored the texture at esp+0x10, checks it: a texture that isn't a readable object becomes 0 (the
+ * default texture, for this draw) and is logged with the handle, the sampler and the draw. */
+static const uint8_t TEXTURE_CODE[] = { 0x8B, 0x41, 0x14, 0x89, 0x44, 0x24, 0x10, 0xEB, 0x04, 0x89, 0x7C, 0x24, 0x10,
+    0x8A, 0x46, 0x0A }; /* 0xC1D49B: mov eax, [ecx + 0x14]; mov [esp + 0x10], eax; jmp; mov [esp + 0x10], edi; mov al, [esi + 0xa] */
+
+void xcl_texture_bind(Guest* g)
+{
+    static int code = -1;
+    static uint32_t logged;
+    if (code < 0)
+    {
+        code = g_rdata_hi && in_text(0xC1D49Bu);
+        for (uint32_t i = 0; code && i < sizeof TEXTURE_CODE; ++i)
+            code = rd8(0xC1D49Bu + i) == TEXTURE_CODE[i];
+        const char* off = getenv("XIVLEGACY_TEXCHECK"); /* =0: leave the game's texture binds alone (to rule this check out) */
+        const char* m = code ? "[textures] bind check on\n" : "[textures] bind check off: not the 1.23b code\n";
+        if (code && off && *off == '0')
+            code = 0, m = "[textures] bind check off (XIVLEGACY_TEXCHECK=0)\n";
+        (void)!write(2, m, strlen(m));
+    }
+    if (!code || !readable(g->esp + 0x10))
+        return;
+    uint32_t t = rd32(g->esp + 0x10);
+    if (!t || (is_object(t) && readable(t + 0x34)))
+        return;
+    wr32(g->esp + 0x10, 0);
+    if (++logged > 32)
+        return;
+    /* esi is the sampler entry; ecx the handle when the texture came from one; the draw is the argument */
+    uint32_t draw = readable(g->esp + 0x28) ? rd32(g->esp + 0x28) : 0, h = g->ecx, now = (uint32_t)plat_wall_ms();
+    char ch[96], cd[96];
+    out(2, "[textures] texture %08x (%s) of handle %08x (%s), sampler %08x, draw %08x (%s): the default texture instead,", t,
+        !readable(t) ? "unmapped" : is_object(t) ? "cut off by unmapped memory" : "not an object", h,
+        is_object(h) ? class_of(rd32(h), ch, sizeof ch) : readable(h) ? "not an object" : "unmapped", g->esi, draw,
+        is_object(draw) ? class_of(rd32(draw), cd, sizeof cd) : readable(draw) ? "not an object" : "unmapped");
+    log_rets(g->esp);
+    explain(2, "handle", h, now);
+    explain(2, "draw", draw, now);
+    explain(2, "texture", t, now);
+}
+
 /* The game's Lua is 5.1 with Coco: every coroutine runs on a Win32 fiber of its own (lua_newcthread
  * 0xDCEF60 makes it with CreateFiberEx(coco_main 0xDCEF10, L)), and its fiber handle, the fiber that
  * resumed it and the resume's argument count sit just below the lua_State (L-0x10, L-0xC, L-8).

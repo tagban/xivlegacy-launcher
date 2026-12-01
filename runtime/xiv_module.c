@@ -35,6 +35,7 @@ extern GuestFn rt_hook_streamlog;
 extern GuestFn rt_hook_replace_lua_protected;
 extern GuestFn rt_hook_actor_lookup;
 extern GuestFn rt_hook_camera_follow;
+extern GuestFn rt_hook_texture_bind;
 
 XIV_EXPORT const XivGameModule xiv_game_module = {
     XIV_GAME_ABI,
@@ -52,6 +53,7 @@ XIV_EXPORT const XivGameModule xiv_game_module = {
     &rt_hook_replace_lua_protected,
     &rt_hook_actor_lookup,
     &rt_hook_camera_follow,
+    &rt_hook_texture_bind,
     &rt_guest_base,
     &rt_reloc_delta,
     &rt_lock_contended,

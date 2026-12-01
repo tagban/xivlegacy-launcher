@@ -164,6 +164,30 @@ int main(void)
         wr32(VEC + 8, gb);
     }
 
+    /* the texture bind hook (0xC1D4A8): a texture that is a readable object stays; 0 stays; the bytes
+     * 'VETL' (launcher #76, unmapped) and a readable non-object become 0, the default texture */
+    {
+        static const uint8_t TEX[] = { 0x8B, 0x41, 0x14, 0x89, 0x44, 0x24, 0x10, 0xEB, 0x04, 0x89, 0x7C, 0x24, 0x10,
+            0x8A, 0x46, 0x0A };
+        put(0x00C1D49Bu, TEX, sizeof TEX);
+        const uint32_t S = 0x04200000u, T = 0x02010000u, H = 0x02011000u, D = 0x02012000u;
+        wr32(T, VT), wr32(H, 0x12345678u), wr32(D, VT);
+        Guest tg;
+        memset(&tg, 0, sizeof tg);
+        tg.esp = S, tg.ecx = H, tg.esi = 0x02013000u;
+        wr32(S + 0x28, D);
+        wr32(S + 0x10, T), xcl_texture_bind(&tg);
+        assert(rd32(S + 0x10) == T && "a live texture is bound");
+        wr32(S + 0x10, 0), xcl_texture_bind(&tg);
+        assert(rd32(S + 0x10) == 0);
+        wr32(S + 0x10, 0x4C544556u), xcl_texture_bind(&tg);
+        assert(rd32(S + 0x10) == 0 && "the LightEnv magic (unmapped) is not bound");
+        wr32(S + 0x10, H), xcl_texture_bind(&tg);
+        assert(rd32(S + 0x10) == 0 && "a readable non-object is not bound");
+        wr32(0x0FFFFFF0u, VT), wr32(S + 0x10, 0x0FFFFFF0u), xcl_texture_bind(&tg);
+        assert(rd32(S + 0x10) == 0 && "an object whose +0x34 is unmapped is not bound");
+    }
+
     /* a blanked type name (any RaptureActor would cast to CharaActor) is put back; the spare word is left */
     wr32(0x012B7814u, 0x41E317C3u), wr32(0x012B7818u, 0), wr32(0x012B77E8u, 0);
     xcl_note_cs(idle);
