@@ -22,6 +22,8 @@ typedef struct GThread
 
 /* This thread's guest state, created on first use (the caller holds the guest lock). */
 GThread* gt_self(void);
+/* This thread's guest state if it has any (NULL otherwise); never creates it (safe in a signal handler). */
+GThread* gt_current(void);
 /* Frees this thread's guest state; its host thread is about to end. */
 void gt_exit_self(void);
 

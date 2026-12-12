@@ -129,11 +129,13 @@ int gwin_commit(uint32_t addr, uint32_t size)
 void gwin_decommit(uint32_t addr, uint32_t size)
 {
     uint32_t lo = addr & ~(PAGE - 1), hi = (uint32_t)(((uint64_t)addr + size + PAGE - 1) & ~(uint64_t)(PAGE - 1));
-    plat_decommit(rt_guest_base + lo, (size_t)hi - lo);
+    /* the pages stop counting as committed before they are unmapped: a reader that checks
+     * gwin_is_committed (the crash log's scans) from another thread never sees one that faults (#84) */
     lock();
     for (uint32_t p = lo / PAGE; p < hi / PAGE; ++p)
         g_committed[p >> 3] &= (uint8_t)~(1u << (p & 7));
     unlock();
+    plat_decommit(rt_guest_base + lo, (size_t)hi - lo);
 }
 
 void gwin_release(uint32_t addr)
