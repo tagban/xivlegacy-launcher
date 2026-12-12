@@ -50,7 +50,7 @@
 #define ACTOR_ROT2 0x44u
 #define ACTOR_POS 0x0A4u /* where an actor object's position block starts in its page */
 #define MAX_POINTS 1024
-#define MAX_HITS 512
+#define MAX_HITS 2048
 #define NODE_VTABLE 0x010653A4u /* a model's scene node (1.23b exe): its class, 0x30 before the position */
 #define NODE_VT 0x30u
 #define TICK_MS 20
@@ -182,9 +182,15 @@ static uint32_t scan(float hx, float hy, float hz, float r)
             continue;
         const float* f = (const float*)GUEST_PTR(pg);
         for (uint32_t i = 0; i + 3 < PAGE / 4 && n < MAX_HITS; ++i)
-            if (f[i + 3] == 1.0f && fabsf(f[i] - hx) <= r && fabsf(f[i + 2] - hz) <= r)
+            /* Only actors and scene nodes: in a field zone the terrain's vertices near the player match
+             * the shape too, and hundreds of them filled the list before the player's page was reached
+             * (the walker then found nobody, or a stale block). */
+            if (f[i + 3] == 1.0f && fabsf(f[i] - hx) <= r && fabsf(f[i + 2] - hz) <= r &&
+                (looks_like_actor(pg + i * 4) || looks_like_node(pg + i * 4)))
                 hits[n++] = pg + i * 4;
     }
+    if (getenv("XIVLEGACY_WALKSCAN"))
+        say("scan near %.2f %.2f: %d hits%s", hx, hz, n, n >= MAX_HITS ? " (full)" : "");
     uint32_t best = 0;
     float bestd = 1e30f;
     for (int k = 0; k < n; ++k)
