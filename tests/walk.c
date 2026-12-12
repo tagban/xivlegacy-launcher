@@ -48,6 +48,7 @@
 #define SCAN_HI 0xF0000000u
 #define ACTOR_ROT 0x10u
 #define ACTOR_ROT2 0x44u
+#define ACTOR_POS 0x0A4u /* where an actor object's position block starts in its page */
 #define MAX_POINTS 1024
 #define MAX_HITS 512
 #define NODE_VTABLE 0x010653A4u /* a model's scene node (1.23b exe): its class, 0x30 before the position */
@@ -199,8 +200,19 @@ static uint32_t scan(float hx, float hy, float hz, float r)
         int drawn = 0;
         for (int j = 0; j < n && !drawn; ++j)
             drawn = hits[j] != a && !memcmp(GUEST_PTR(hits[j]), GUEST_PTR(a), 12) && looks_like_node(hits[j]);
+        /* An actor object's own block sits at ACTOR_POS in a page-aligned object (the player's and every
+         * NPC's). Copies elsewhere (a name plate's or a marker's, at the player's spot or an NPC's) show
+         * facing and turn-to as exactly 0 or 1. Right after login or a talk the player's model node can
+         * miss for a moment; a copy that a node does hold must not win then (it froze the walker at an
+         * NPC's spot, launcher #80). */
+        int object = (a & 0xFFFu) == ACTOR_POS;
+        float f1 = rdf(a + ACTOR_ROT), f2 = rdf(a + ACTOR_ROT2);
+        int copy = !object && (f1 == 0.0f || f1 == 1.0f) && (f2 == 0.0f || f2 == 1.0f);
         float dx = rdf(a) - hx, dz = rdf(a + 8) - hz, dy = isfinite(hy) ? rdf(a + 4) - hy : 0.0f;
-        float d = dx * dx + dz * dz + dy * dy + (drawn ? 0.0f : 1e6f);
+        float d = dx * dx + dz * dz + dy * dy + (drawn || object ? 0.0f : 1e6f) + (copy ? 1e7f : 0.0f);
+        if (getenv("XIVLEGACY_WALKSCAN"))
+            say("scan %08x at %.2f %.2f %.2f facing %.3f to %.3f drawn %d object %d copy %d score %.2f", a, rdf(a), rdf(a + 4), rdf(a + 8),
+                f1, f2, drawn, object, copy, d);
         if (d < bestd)
             bestd = d, best = a;
     }
