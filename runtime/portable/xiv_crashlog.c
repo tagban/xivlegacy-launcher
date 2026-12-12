@@ -13,6 +13,7 @@
 #endif
 
 #include "gwin.h"
+#include "gthread.h"
 #include "plat.h"
 
 static uint32_t g_text_lo, g_text_hi, g_rdata_lo, g_rdata_hi;
@@ -27,6 +28,18 @@ static int in_rdata(uint32_t a) { return a >= g_rdata_lo && a < g_rdata_hi && g_
 
 /* Guest memory that can be read without faulting (the guest window's committed pages). */
 static int readable(uint32_t a) { return a >= 0x10000u && gwin_is_committed(a) && gwin_is_committed(a + 3); }
+
+/* A word of the guest stack, for scans up from esp: readable, and below the top of the stack esp is
+ * on (the running thread's or fiber's). Past the top is another block, which may be released by
+ * another thread at the same moment; a fiber that has just started is only a few hundred bytes
+ * below its top (#84). */
+static int stack_word(uint32_t esp, uint32_t a)
+{
+    GThread* t = gt_current();
+    if (t && t->stack_hi && esp >= t->stack_lo && esp < t->stack_hi && (uint64_t)a + 4 > t->stack_hi)
+        return 0;
+    return readable(a);
+}
 
 /* A return address: in the image's code, right after a call (e8 rel32, ff /2 forms). */
 static int is_return(uint32_t r)
@@ -75,7 +88,7 @@ static void dead_note(uint32_t p, uint32_t esp)
 {
     Dead* d = dead_slot(p);
     d->p = p, d->ms = (uint32_t)plat_wall_ms(), d->ret[0] = d->ret[1] = 0;
-    for (uint32_t i = 0, k = 0; i < 64 && k < 2 && readable(esp + 4 * i); ++i)
+    for (uint32_t i = 0, k = 0; i < 64 && k < 2 && stack_word(esp, esp + 4 * i); ++i)
         if (is_return(rd32(esp + 4 * i)))
             d->ret[k++] = rd32(esp + 4 * i);
 }
@@ -109,7 +122,7 @@ void xcl_note_free(uint32_t p, uint32_t size, uint32_t esp)
     FreeRec* r = &g_frees[g_free_n++ % FREES];
     r->p = p, r->size = size, r->vtbl = vtbl, r->ms = (uint32_t)plat_wall_ms();
     int k = 0;
-    for (uint32_t i = 0; i < 64 && k < FREE_RETS && readable(esp + 4 * i); ++i)
+    for (uint32_t i = 0; i < 64 && k < FREE_RETS && stack_word(esp, esp + 4 * i); ++i)
     {
         uint32_t v = rd32(esp + 4 * i);
         if (is_return(v))
@@ -154,7 +167,7 @@ static void log_rets(uint32_t esp)
 {
     char line[160];
     int n = snprintf(line, sizeof line, " from");
-    for (uint32_t i = 0, k = 0; i < 64 && k < FREE_RETS && readable(esp + 4 * i); ++i)
+    for (uint32_t i = 0, k = 0; i < 64 && k < FREE_RETS && stack_word(esp, esp + 4 * i); ++i)
     {
         uint32_t v = rd32(esp + 4 * i);
         if (is_return(v) && n < (int)sizeof line - 12)
@@ -208,7 +221,7 @@ static void defer_check_destroyed(uint32_t a, uint32_t esp)
     char line[400];
     int n = snprintf(line, sizeof line, "[actors] %08x queued for delete after it was destroyed (effect controller %08x gone), from", a,
         rd32(a + 0x12F0u));
-    for (uint32_t i = 0, k = 0; i < 1024 && k < 16 && readable(esp + 4 * i) && n < (int)sizeof line - 12; ++i)
+    for (uint32_t i = 0, k = 0; i < 1024 && k < 16 && stack_word(esp, esp + 4 * i) && n < (int)sizeof line - 12; ++i)
         if (is_return(rd32(esp + 4 * i)))
             n += snprintf(line + n, sizeof line - (size_t)n, " %08x", rd32(esp + 4 * i)), ++k;
     snprintf(line + n, sizeof line - (size_t)n, "\n");
@@ -268,7 +281,7 @@ static int drain_code_ok(void)
 static uint32_t drain_frame(uint32_t esp, uint32_t* cur, int* deleting)
 {
     *deleting = 0;
-    for (uint32_t a = esp, n = 0; n < 2048 && readable(a + 4); a += 4, ++n)
+    for (uint32_t a = esp, n = 0; n < 2048 && stack_word(esp, a + 4); a += 4, ++n)
     {
         uint32_t r = rd32(a);
         if (r == DELETE_RET)
@@ -740,7 +753,7 @@ static void defer_filter(uint32_t esp)
     if (!defer_bounds(&b, &e) || e == b || !reserve_code_ok())
         return;
     int found = 0;
-    for (uint32_t a = esp, n = 0; n < 512 && readable(a); a += 4, ++n)
+    for (uint32_t a = esp, n = 0; n < 512 && stack_word(esp, a); a += 4, ++n)
         if (rd32(a) == RESERVE_RET1 || rd32(a) == RESERVE_RET2)
         {
             found = 1;
@@ -1331,7 +1344,7 @@ void xcl_log_returns(const char* what, uint32_t esp)
     char line[400];
     int n = snprintf(line, sizeof line, "%s: guest return addresses on the stack:", what);
     int found = 0;
-    for (uint32_t i = 0; i < 1024 && found < 16 && readable(esp + 4 * i); ++i)
+    for (uint32_t i = 0; i < 1024 && found < 16 && stack_word(esp, esp + 4 * i); ++i)
     {
         uint32_t r = rd32(esp + 4 * i);
         if (is_return(r) && n < (int)sizeof line - 12)
@@ -1376,7 +1389,7 @@ void xcl_report(int fd, const Guest* g)
             }
         }
         /* the stack's words that point into freed objects (a caller's `this`) */
-        for (uint32_t i = 0; i < 32 && readable(g->esp + 4 * i); ++i)
+        for (uint32_t i = 0; i < 32 && stack_word(g->esp, g->esp + 4 * i); ++i)
         {
             char what[24];
             snprintf(what, sizeof what, "[esp+%02x]", 4 * i);

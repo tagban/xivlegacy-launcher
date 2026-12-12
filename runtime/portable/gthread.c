@@ -542,6 +542,11 @@ void gt_set_static_tls(uint32_t start, uint32_t end, uint32_t zero_fill)
         install_static_tls(t_self);
 }
 
+GThread* gt_current(void)
+{
+    return t_self;
+}
+
 GThread* gt_self(void)
 {
     if (t_self)
