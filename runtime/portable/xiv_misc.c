@@ -565,6 +565,7 @@ void xiv_lua_throw(Guest* g, uint32_t code, uint32_t nargs, uint32_t args)
 extern GuestFn rt_hook_actor_lookup __attribute__((weak));
 extern GuestFn rt_hook_camera_follow __attribute__((weak));
 extern GuestFn rt_hook_texture_bind __attribute__((weak));
+extern GuestFn rt_hook_block_pool __attribute__((weak));
 #endif
 
 static void lua_protected_install(void)
@@ -578,6 +579,8 @@ static void lua_protected_install(void)
         *xiv_game->hook_camera_follow = xiv_monster_cam;
     if (xiv_game->hook_texture_bind)
         *xiv_game->hook_texture_bind = xcl_texture_bind;
+    if (xiv_game->hook_block_pool)
+        *xiv_game->hook_block_pool = xcl_block_pool;
 #else
     if (&rt_hook_replace_lua_protected)
         rt_hook_replace_lua_protected = hook_lua_protected;
@@ -587,6 +590,8 @@ static void lua_protected_install(void)
         rt_hook_camera_follow = xiv_monster_cam;
     if (&rt_hook_texture_bind)
         rt_hook_texture_bind = xcl_texture_bind;
+    if (&rt_hook_block_pool)
+        rt_hook_block_pool = xcl_block_pool;
 #endif
 }
 

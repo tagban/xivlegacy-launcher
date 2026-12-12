@@ -14,6 +14,16 @@ int gwin_is_committed(uint32_t addr) { return addr >= 0x10000u && addr < 0x10000
 uint64_t plat_wall_ms(void) { return 0; }
 void rt_call_indirect(Guest* g, uint32_t target) { (void)g, (void)target; }
 void rt_log(const char* fmt, ...) { (void)fmt; }
+/* the guest heap: a bump allocator from 0x06000000 (zeroing as asked) */
+uint32_t gheap_alloc(uint32_t size, int zero)
+{
+    static uint32_t next = 0x06000000u;
+    uint32_t p = next;
+    next += (size + 15u) & ~15u;
+    if (zero)
+        memset(GUEST_PTR(p), 0, size);
+    return p;
+}
 
 #define TEXT_LO 0x00401000u
 #define TEXT_HI 0x00E00000u
@@ -186,6 +196,52 @@ int main(void)
         assert(rd32(S + 0x10) == 0 && "a readable non-object is not bound");
         wr32(0x0FFFFFF0u, VT), wr32(S + 0x10, 0x0FFFFFF0u), xcl_texture_bind(&tg);
         assert(rd32(S + 0x10) == 0 && "an object whose +0x34 is unmapped is not bound");
+    }
+
+    /* the block pool hook (0x77A880, launcher #71): a pool with a free block is left alone; an empty one
+     * gets one more zeroed 512-byte block, which 0x77A880 then takes, and its free keeps it in the pool */
+    {
+        static const uint8_t POOL[] = { 0x8B, 0x81, 0x0C, 0x08, 0x00, 0x00, 0x3B, 0x81, 0x10, 0x08, 0x00, 0x00, 0x75,
+            0x0A, 0xC7, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+        put(0x0077A880u, POOL, sizeof POOL);
+        const uint32_t P = 0x02020000u, end = P + 0x809u;
+        /* as 0x77A7E0 builds it: four blocks from +9, each pointing at the next, the last at the end */
+        wr32(P, 0x00FE0064u), wr32(P + 0x80Cu, P + 9), wr32(P + 0x810u, end);
+        for (uint32_t a = P + 9; a != end; a += 0x200u)
+            wr32(a, a + 0x200u);
+        Guest pg;
+        memset(&pg, 0, sizeof pg);
+        pg.esp = 0x04300000u, pg.ecx = P;
+        wr32(pg.esp, 0x00CFED87u);
+        /* 0x77A880 and 0x77A8B0, as the game runs them */
+        uint32_t taken[5];
+        for (int i = 0; i < 4; ++i)
+        {
+            xcl_block_pool(&pg);
+            uint32_t h = rd32(P + 0x80Cu);
+            assert(h == P + 9 + 0x200u * (uint32_t)i && "a pool with blocks left is untouched");
+            taken[i] = h, wr32(P + 0x80Cu, rd32(h));
+        }
+        assert(rd32(P + 0x80Cu) == end && "all four are out");
+        wr32(0x06000000u, 0xDEADBEEFu); /* the heap's next block isn't zero yet */
+        xcl_block_pool(&pg);
+        uint32_t h = rd32(P + 0x80Cu);
+        assert(h != end && h >= 0x06000000u && rd32(h) == end && "an empty pool gets one more block");
+        for (uint32_t k = 4; k < 0x200u; k += 4)
+            assert(rd32(h + k) == 0);
+        taken[4] = h, wr32(P + 0x80Cu, rd32(h));
+        assert(rd32(P + 0x80Cu) == end);
+        /* the fifth comes back (0x77A8B0) and is taken again without the heap */
+        wr32(taken[4], rd32(P + 0x80Cu)), wr32(P + 0x80Cu, taken[4]);
+        xcl_block_pool(&pg);
+        assert(rd32(P + 0x80Cu) == taken[4] && rd32(taken[4]) == end);
+        /* then one of the four: still no heap */
+        wr32(taken[1], rd32(P + 0x80Cu)), wr32(P + 0x80Cu, taken[1]);
+        xcl_block_pool(&pg);
+        assert(rd32(P + 0x80Cu) == taken[1] && rd32(taken[1]) == taken[4]);
+        /* an unmapped this is left alone */
+        pg.ecx = 0x00000040u, xcl_block_pool(&pg);
+        (void)taken[0];
     }
 
     /* a blanked type name (any RaptureActor would cast to CharaActor) is put back; the spare word is left */

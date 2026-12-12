@@ -43,6 +43,9 @@ void xcl_actor_lookup(Guest* g);
 /* The recompiler's hook in 0xC1D460, a material's texture bound for a draw (--hooks texture_bind=0xc1d4a8):
  * a texture that is no longer an object (its handle freed and reused) becomes the default texture. */
 void xcl_texture_bind(Guest* g);
+/* The recompiler's hook at 0x77A880, a block taken from the 4 x 512-byte pool (--hooks block_pool=0x77a880):
+ * an empty pool gets one more block from the heap instead of the game's write to address 0. */
+void xcl_block_pool(Guest* g);
 
 /* LeaveCriticalSection by the game: notes the game allocator's own allocations. */
 void xcl_note_leave_cs(uint32_t esp, uint32_t esi);

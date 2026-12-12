@@ -1186,6 +1186,67 @@ void xcl_texture_bind(Guest* g)
     explain(2, "texture", t, now);
 }
 
+/* 0x77A880 takes a block from a fixed pool of four 512-byte blocks (class vtable 0xFE0064, made once at
+ * startup by 0x77BE60: 0x814 bytes, the blocks inline from +9, free list head at +0x80C, its end at
+ * +0x810). When all four are out it doesn't fail: it writes to address 0 (`mov dword ptr [0], 0` at
+ * 0x77A88E), the game's own assert. The pool's only holder is 0x134BD90 ({pool, lock}); 0xCFED40 takes a
+ * block under the holder's lock for a byte vector whose allocator (0xCFEF50 / 0xCFEE70) is bound to that
+ * holder (0x6DC000), and gives it back through slot 2 (0x77A8B0), which pushes it onto the free list.
+ * Launcher #71: zone-ins crashed there (SIGBUS at guest 0 under 0xCFED40 <- 0xCFEF50 <- 0xCFF630, Lua
+ * on the stack), a fifth block wanted while four were out. The recompiler's hook at 0x77A880 (before
+ * its first instruction, the caller holding the lock) gives an empty pool one more zeroed 512-byte block
+ * from the guest heap: 0x77A880 then takes it, the caller gets the block it expects (it clears 0x200
+ * bytes of it, the pool's slot 3) and the free later keeps it in the pool. Logged with the caller and
+ * the start of the four inline blocks, to find what holds them. */
+static const uint8_t POOL_CODE[] = { 0x8B, 0x81, 0x0C, 0x08, 0x00, 0x00, 0x3B, 0x81, 0x10, 0x08, 0x00, 0x00, 0x75, 0x0A,
+    0xC7, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }; /* 0x77A880: mov eax, [ecx + 0x80c]; cmp eax, [ecx + 0x810]; jne; mov dword ptr [0], 0 */
+#define POOL_BLOCK 0x200u
+#define POOL_HEAD 0x80Cu
+#define POOL_END 0x810u
+#define POOL_GROW_MAX 4096u /* 2 MB: past that, something keeps blocks for good; let the game's assert stop it */
+
+void xcl_block_pool(Guest* g)
+{
+    static int code = -1;
+    static uint32_t grown;
+    if (code < 0)
+    {
+        code = g_rdata_hi && in_text(0x77A880u);
+        for (uint32_t i = 0; code && i < sizeof POOL_CODE; ++i)
+            code = rd8(0x77A880u + i) == POOL_CODE[i];
+        const char* off = getenv("XIVLEGACY_POOLGROW"); /* =0: leave the pool at four blocks (to rule this out) */
+        const char* m = code ? "[pools] block pool growth on\n" : "[pools] block pool growth off: not the 1.23b code\n";
+        if (code && off && *off == '0')
+            code = 0, m = "[pools] block pool growth off (XIVLEGACY_POOLGROW=0)\n";
+        (void)!write(2, m, strlen(m));
+    }
+    uint32_t p = g->ecx;
+    if (!code || !readable(p) || !readable(p + POOL_HEAD) || !readable(p + POOL_END))
+        return;
+    uint32_t head = rd32(p + POOL_HEAD), end = rd32(p + POOL_END);
+    if (head != end || grown >= POOL_GROW_MAX)
+        return;
+    uint32_t b = gheap_alloc(POOL_BLOCK, 1);
+    if (!b)
+        return;
+    wr32(b, end); /* as 0x77A8B0 frees one: the block's first word is the next free block */
+    wr32(p + POOL_HEAD, b);
+    ++grown;
+    if (grown > 8 && (grown & (grown - 1)))
+        return;
+    uint32_t ret = readable(g->esp) ? rd32(g->esp) : 0;
+    out(2, "[pools] block pool %08x had none of its 4 blocks of 512 bytes left (taken at %08x): one more, %08x, from the heap (%u so far),",
+        p, ret, b, grown);
+    log_rets(g->esp);
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        uint32_t a = p + 9 + i * POOL_BLOCK;
+        if (!readable(a + 12))
+            break;
+        out(2, "[pools]   block %08x: %08x %08x %08x %08x\n", a, rd32(a), rd32(a + 4), rd32(a + 8), rd32(a + 12));
+    }
+}
+
 /* The game's Lua is 5.1 with Coco: every coroutine runs on a Win32 fiber of its own (lua_newcthread
  * 0xDCEF60 makes it with CreateFiberEx(coco_main 0xDCEF10, L)), and its fiber handle, the fiber that
  * resumed it and the resume's argument count sit just below the lua_State (L-0x10, L-0xC, L-8).

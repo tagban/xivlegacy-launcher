@@ -33,12 +33,13 @@ const HEADERS: [(&str, &str); 6] = [
 /// Every `rt_hook_<name>` that xiv_module.c names, at the guest address the
 /// translation hooks (docs/NATIVE_CLIENT.md has the same list for build.py).
 /// The module only links when each one is here.
-const HOOKS: [(&str, u64); 5] = [
+const HOOKS: [(&str, u64); 6] = [
     ("streamlog", 0x4e7290),
     ("replace_lua_protected", 0xdcf140),
     ("actor_lookup", 0x610d55),
     ("camera_follow", 0x6163a6),
     ("texture_bind", 0xc1d4a8),
+    ("block_pool", 0x77a880),
 ];
 
 #[cfg(target_os = "macos")]
