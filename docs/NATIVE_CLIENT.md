@@ -29,7 +29,7 @@ rendering; performance is the work now.
 python3 tools/discover.py --game "<1.23b install>"            # once per build: meta/*.meta.json
 target/release/xivlegacy-recomp recomp --meta meta/ffxivgame.2012.09.19.0001.meta.json \
     --image generated/images/2012.09.19.0001/ffxivgame.exe --retail generated/images/2012.09.19.0001/ffxivgame.exe \
-    --out generated/c --all --patches meta/ffxivgame.2012.09.19.0001.patches.json --hooks streamlog=0x4e7290,replace_lua_protected=0xdcf140,actor_lookup=0x610d55,camera_follow=0x6163a6,texture_bind=0xc1d4a8
+    --out generated/c --all --patches meta/ffxivgame.2012.09.19.0001.patches.json --hooks streamlog=0x4e7290,replace_lua_protected=0xdcf140,actor_lookup=0x610d55,camera_follow=0x6163a6,texture_bind=0xc1d4a8,block_pool=0x77a880
 python3 tools/build.py boot
 build/boot "<1.23b install>" <56-character session id>
 ```
@@ -136,6 +136,7 @@ covers the display only at the display's own size, or with `XIVLEGACY_FULLSCREEN
 | `XIVLEGACY_MONSTERCAM=0` / `=2` | Monster Mode camera: off (a person's distances for any body) / log each body and its scale (`[monstercam]`) |
 | `XIVLEGACY_ACTORLOOKUP=0` | Leave the camera's actor-by-id lookups unchecked (the `[actors] id lookup` check, `actor_lookup` hook): to rule it out |
 | `XIVLEGACY_TEXCHECK=0` | Leave the material texture binds unchecked (the `[textures]` check, `texture_bind` hook): to rule it out |
+| `XIVLEGACY_POOLGROW=0` | Leave the 4 x 512-byte block pool at its four blocks (the `[pools]` growth, `block_pool` hook): to rule it out |
 | `XIVLEGACY_MONSTERICONS=0` / `=<id>:<icon>,...` | Monster Mode hotbar icons: keep the game's "Undefined" placeholder / set icons by hand, to try one (`[monstericons]`) |
 | `XIVLEGACY_MONSTERPOINTS=0` / `=<id>` | Monster Points and the monster vendors' shop pack 5124: leave the money and shop sheets alone / name another unused money id instead of 1000124, to try one (`[monsterpoints]`) |
 
@@ -225,6 +226,17 @@ covers the display only at the display's own size, or with `XIVLEGACY_FULLSCREEN
   texture_bind=0xc1d4a8`, module ABI 8) binds the default texture instead of one that isn't a readable
   object, and logs it with the handle, the sampler, the draw and any recorded free of them
   (`[textures] texture ... the default texture instead`).
+- 0x77A880 takes a block from a pool of four 512-byte blocks (vtable 0xFE0064, made once at startup:
+  blocks inline from +9, free list head at +0x80C, its end at +0x810; its only holder is 0x134BD90).
+  With all four out it writes to address 0 (`mov dword ptr [0], 0` at 0x77A88E), the game's own
+  assert. A byte vector whose allocator (0xCFEF50 / 0xCFEE70) is bound to that holder takes its one
+  block through 0xCFED40, and frees it through slot 2 (0x77A8B0), which pushes it back onto the free
+  list. Launcher #71: zone-ins crashed with SIGBUS at guest 0 under 0xCFED40 <- 0xCFEF50 <- 0xCFF630,
+  zone Lua on the stack, wanting a fifth block. What holds the four is not known yet. The
+  recompiler's hook at 0x77A880 (`--hooks block_pool=0x77a880`, module ABI 9) gives an empty pool one
+  more zeroed block from the guest heap, which 0x77A880 then takes and the free keeps in the pool; it
+  is logged with the caller and the start of the four inline blocks (`[pools] block pool ... one
+  more`).
 - A FATAL or crash also logs who freed what the registers point into, the drain's batches and the
   last game packets. Crash frames name the return address, not the faulting function: check which
   call sits before "+ N" in the host disassembly. `watch <hex address> [bytes]` on the control fifo
