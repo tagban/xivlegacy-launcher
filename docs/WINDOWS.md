@@ -36,7 +36,7 @@ set with `setx`, for that game only). `setx` lines can be pasted in as they are.
 what each Join set (`game switches:`).
 
 The common ones need no typing: Settings has a row each for `FRAMESTATS`, `WGPU_STATS`,
-`WGPU_PRESENT`, `MONSTERCAM`, `ACTORLOOKUP`, `PARALLEL`, `CPUSETS`, `NOPBUF`, `SPINNAP` and
+`WGPU_PRESENT`, `MONSTERCAM`, `ACTORLOOKUP`, `PARALLEL`, `PACEPIPE`, `CPUSETS`, `NOPBUF`, `SPINNAP` and
 `LOCKWAKE`, and the launch profile beside Join runs one speed test without changing Settings:
 Speed test A (defaults), B `PARALLEL=1`, C `CPUSETS=0`, D `NOPBUF=1`, E `SPINNAP=0`, F `LOCKWAKE=all`,
 G `WGPU_BACKEND=vulkan`, H `FRAMEPACE=0` (no frame pacing), I `SLOW_LOADING=1` (no loading naps), P `PROFILE=120:60` (the sampling profiler: 2 minutes from a minute after the start), each with `FRAMESTATS=1`. Ctrl+F12 in that run opens `!bug speed <letter> `
@@ -54,7 +54,8 @@ for the report. A switch this client does not know is ignored, so an older clien
 | `XIVLEGACY_STOCK=1` (launcher) | start the 2010 ffxivgame.exe instead of our client |
 | `XIVLEGACY_CPUSETS=0` / `threads` | on a CPU whose L3 caches differ in size (Ryzen X3D) the process prefers the cores under the largest one (CPU Sets; logged as `[host] cpu sets`). `0`: Windows' choice; `threads`: only the drawing thread and the main loop |
 | `XIVLEGACY_NOPBUF=1` | every draw copies its vertices and indices into the frame's upload ring again (default: buffers the game made without `D3DUSAGE_DYNAMIC` are kept on the GPU and drawn from) |
-| `XIVLEGACY_PARALLEL=1` | the main loop runs beside the guest lock (`docs/PARALLEL.md`) |
+| `XIVLEGACY_PARALLEL=0` / `1` | the main loop runs beside the guest lock (`docs/PARALLEL.md`); on by default on Windows since 0.1.39, `0` turns it off |
+| `XIVLEGACY_PACEPIPE=0` | with `PARALLEL` on, the main loop's next tick runs while the frame draws (pipelined pacing, default); `0` makes the drawing thread wait for each tick at Present, as before |
 | `XIVLEGACY_LOCKWAKE=all` | each release of the guest lock wakes every waiting thread, as before (default: only the next in line) |
 | `XIVLEGACY_SPINNAP=0` | zero-time yields (`Sleep(0)`, `SleepEx(0)`, `SwitchToThread`) never nap (default: a thread that keeps yielding naps 1 ms, 0.2 ms while loading) |
 | `XIVLEGACY_LOCKSTATS=1` | every 2 s, per thread: guest lock waited/held/taken; for a thread that took it over 20,000 times, the shims it took it from; `[lockhold]` for a hold over 250 ms or a shim that kept it over 50 ms |

@@ -8,7 +8,24 @@ and the drawing thread moves the camera toward it.
 
 `XIVLEGACY_PARALLEL=1` runs the main loop's translated code without the guest lock, beside
 whichever thread holds it. Every other thread (the drawing thread, loaders, sound) shares the guest
-lock as before. This is an experiment: off by default.
+lock as before. On by default on x86-64 Windows since 0.1.39 (`XIVLEGACY_PARALLEL=0` turns it off);
+off elsewhere, where `=1` turns it on.
+
+## Pipelined pacing (Windows default)
+
+With the main loop beside the guest lock, the drawing thread no longer waits at each Present for
+the tick it just let go (`xiv_pace_frame`, `runtime/portable/xiv_misc.c`): the next tick runs while
+the frame draws, and the drawing thread waits (at most 15 ms) only if the tick let go one frame
+earlier has not ended. `XIVLEGACY_PACEPIPE=0` turns it off. Measured on the user's Windows PC
+(Ryzen 7950X3D, RTX 4060, D3D12, standing in Ul'dah):
+
+| Setup | standing fps | turning fps | worst frame turning | frames with no new tick |
+| --- | --- | --- | --- | --- |
+| Default before 0.1.39 | 32-33 | 30.4 | 106 ms | 0% |
+| `PARALLEL=1` + `FRAMEPACE=0` | 36-38 | 32.2 | 110 ms | 14% |
+| `PARALLEL=1` + pipelined pacing | 35.5 | 40.6 | 38 ms | 0% |
+
+`PARALLEL=1` + `FRAMEPACE=0` ran 2 hours in the world with flat memory and no crash.
 
 ## What the guest lock protected
 
