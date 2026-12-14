@@ -117,7 +117,16 @@ pub const SWITCHES: &[Switch] = &[
         help: "the camera's actor-by-id lookup check; Off leaves the lookups unchecked, to rule it out",
         choices: &[("On", None), ("Off", Some("0"))],
     },
-    Switch { name: "XIVLEGACY_PARALLEL", help: "speed test: the game's main loop runs beside the guest lock", choices: OFF_ON },
+    Switch {
+        name: "XIVLEGACY_PARALLEL",
+        help: "the game's main loop runs beside the guest lock; the default is on for Windows, off elsewhere",
+        choices: &[("Default", None), ("On", Some("1")), ("Off", Some("0"))],
+    },
+    Switch {
+        name: "XIVLEGACY_PACEPIPE",
+        help: "with the main loop beside the guest lock, its next tick runs while the frame draws; Off waits for it",
+        choices: &[("On", None), ("Off", Some("0"))],
+    },
     Switch {
         name: "XIVLEGACY_CPUSETS",
         help: "speed test: keep the game on the V-Cache cores (Ryzen X3D); Off lets Windows place it",

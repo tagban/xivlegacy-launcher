@@ -323,8 +323,15 @@ int gt_parallel(void)
 {
     if (g_par < 0)
     {
+        /* on by default on x86-64 Windows (the hardware keeps x86's store ordering, and the user's
+         * Windows tests ran it for hours: 26 -> 35-40 fps with the pipelined pacing, xiv_misc.c);
+         * =0 turns it off, =1 turns it on elsewhere */
         const char* e = getenv("XIVLEGACY_PARALLEL");
+#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
+        g_par = !(e && *e == '0');
+#else
         g_par = e && *e == '1';
+#endif
     }
     return g_par;
 }
