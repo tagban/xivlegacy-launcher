@@ -1687,6 +1687,8 @@ static void waitprof_frame(void)
     }
 }
 
+void perf_log_machine(void); /* perf_machine.c */
+
 static void present(void)
 {
     waitprof_frame();
@@ -1736,6 +1738,34 @@ static void present(void)
             last_reads = reads;
             if (++lines % 30 == 0)
                 fflush(f);
+        }
+    }
+    /* Always on: once a minute, the minute's frame rate, its slowest frame and draws a frame in
+     * game.log ([perf]), so any bug report (Ctrl+F12) shows how the game ran on that machine. */
+    {
+        static uint64_t start_ns, prev_ns, worst_ns, start_frames, start_draws;
+        static unsigned slow;
+        uint64_t now = rt_monotonic_ns();
+        if (!start_ns)
+        {
+            perf_log_machine();
+            start_ns = prev_ns = now, start_frames = g_dev->frames, start_draws = g_dev->draws;
+        }
+        else
+        {
+            uint64_t dt = now - prev_ns;
+            if (dt > worst_ns)
+                worst_ns = dt;
+            if (dt > 50000000ull)
+                slow++;
+            prev_ns = now;
+            if (now - start_ns >= 60000000000ull)
+            {
+                uint64_t nf = g_dev->frames - start_frames;
+                rt_log("[perf] last minute: %.1f fps, slowest frame %.0f ms, %u frames over 50 ms, %.0f draws a frame\n",
+                    nf * 1e9 / (double)(now - start_ns), worst_ns / 1e6, slow, nf ? (g_dev->draws - start_draws) / (double)nf : 0.0);
+                start_ns = now, start_frames = g_dev->frames, start_draws = g_dev->draws, worst_ns = 0, slow = 0;
+            }
         }
     }
     /* XIVLEGACY_FRAMESTATS: draws and clears per frame, every 60 frames */

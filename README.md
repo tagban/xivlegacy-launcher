@@ -91,6 +91,10 @@ launcher's logs, then opens the chat line with `!bug ` typed for you: say what
 happened and press Enter. The server adds where your character is standing.
 You can also just type `!bug <what happened>` in chat, without the screenshot.
 
+The game is slow for you? Play a few minutes, then press **Ctrl+F12** and type
+`speed`. The game's log notes your frame rate once a minute, along with your
+CPU and memory, so the report shows how it runs on your machine.
+
 What is sent: the screenshot, the last part of `game.log`, `game.prev.log` and
 `launcher.log`, and your screen size, with your session id and your home
 folder's name taken out. Reports go only to the server you play on; on
