@@ -88,6 +88,11 @@ over Settings for its switches. Under the Join row the launcher shows every swit
 A speed test also sets `XIVLEGACY_BUG_TAG=speed <letter>`, so the in-game report (Ctrl+F12, or both
 sticks held in) opens the chat line with `!bug speed <letter> ` and the report says which run it was.
 
+Without any switch, game.log gets a `[perf] machine:` line at the first frame (CPU, threads, memory,
+whether the main loop runs beside the guest lock) and a `[perf] last minute:` line every minute
+(fps, slowest frame, frames over 50 ms, draws a frame; `d3d9.c`, `perf_machine.c`), so any player's
+bug report carries how the game ran on that machine.
+
 config.sys is what ffxivconfig.exe writes; ffxivgame.exe reads it at start-up (0x405C90, version
 0x20120419, 0xE0 bytes of little-endian u32s and two UTF-16 strings). +0x10 is 0 for a window with a
 frame, otherwise full screen (a frameless window at 0,0); +0x14 and +0x18 are the resolution, which
