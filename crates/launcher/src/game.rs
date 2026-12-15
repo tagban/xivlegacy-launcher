@@ -9,7 +9,8 @@
 //!   doesn't look like the far future of the build's SERVER_UTC.
 //!
 //! The game is also held to at most 15 processor cores; with more it crashes
-//! at start-up. (These facts follow Seventh Umbral and Garlemald Client.)
+//! at start-up. Its own start-up calls that widen its affinity back to every
+//! core are skipped, or the cap doesn't hold. (These facts follow Seventh Umbral and Garlemald Client.)
 
 use std::path::Path;
 
@@ -22,6 +23,15 @@ pub const LOBBY_HOST_SLOT: usize = 0x14;
 pub const CLOCK_PATCH_RVA: u32 = 0x9A15E3;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const CLOCK_PATCH: [u8; 5] = [0xB8, 0x12, 0xE8, 0xE0, 0x50];
+/// At start-up the game calls SetProcessAffinityMask(process, 0xFFFFFFFF) and
+/// SetThreadAffinityMask(thread, 0xFFFFFFFF), undoing the 15-core cap below; with 16 or more
+/// processors its effect threads then fail an assert (ThreadManager::CreateEffectThread_) and the
+/// game crashes before its title screen. Each `call [import]` becomes `add esp, 8` (the two
+/// arguments the call would have taken off) and NOPs.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const AFFINITY_CALL_RVAS: [u32; 2] = [0x36A1, 0x36B0];
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const AFFINITY_SKIP: [u8; 6] = [0x83, 0xC4, 0x08, 0x90, 0x90, 0x90];
 #[cfg_attr(not(windows), allow(dead_code))]
 const RETAIL_LOBBY: &[u8] = b"lobby01.ffxiv.com\0";
 
@@ -264,6 +274,13 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
         s[..slot.len()].copy_from_slice(&slot);
         write(pi.hProcess, base + LOBBY_HOST_RVA, &s)?;
         write(pi.hProcess, base + CLOCK_PATCH_RVA, &CLOCK_PATCH)?;
+        for rva in AFFINITY_CALL_RVAS {
+            if read(pi.hProcess, base + rva, 2)? == [0xFF, 0x15] {
+                write(pi.hProcess, base + rva, &AFFINITY_SKIP)?;
+            } else {
+                crate::config::log(&format!("the game's affinity call at {rva:#x} doesn't match; left alone"));
+            }
+        }
 
         let (mut mask, mut system) = (0usize, 0usize);
         if unsafe { GetProcessAffinityMask(pi.hProcess, &mut mask, &mut system) } != 0 && mask.count_ones() > 15 {
