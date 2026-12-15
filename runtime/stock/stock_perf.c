@@ -183,7 +183,8 @@ static void log_machine(void)
         (unsigned long)si.dwNumberOfProcessors, (unsigned long long)(ms.ullTotalPhys >> 20));
 }
 
-static HRESULT WINAPI my_present(void* self, const RECT* a, const RECT* b, HWND w, const void* d)
+/* one shown frame: from the device's Present or a swap chain's (the game uses the latter) */
+static void frame_tick(const char* via)
 {
     static LARGE_INTEGER freq, start, prev;
     static double worst;
@@ -195,6 +196,7 @@ static HRESULT WINAPI my_present(void* self, const RECT* a, const RECT* b, HWND 
         QueryPerformanceFrequency(&freq);
         start = prev = now;
         log_machine();
+        say("[stock] first frame shown through %s\n", via);
     }
     else
     {
@@ -214,7 +216,44 @@ static HRESULT WINAPI my_present(void* self, const RECT* a, const RECT* b, HWND 
             start = now, worst = 0, frames = slow = 0;
         }
     }
-    return real_present(self, a, b, w, d);
+}
+
+static __thread int g_in_present;
+static HRESULT WINAPI my_present(void* self, const RECT* a, const RECT* b, HWND w, const void* d)
+{
+    frame_tick("IDirect3DDevice9::Present");
+    g_in_present = 1; /* if the runtime's Present goes through the swap chain's, count it once */
+    HRESULT hr = real_present(self, a, b, w, d);
+    g_in_present = 0;
+    return hr;
+}
+
+typedef HRESULT(WINAPI* ScPresentFn)(void*, const RECT*, const RECT*, HWND, const void*, DWORD);
+static ScPresentFn real_sc_present;
+static HRESULT WINAPI my_sc_present(void* self, const RECT* a, const RECT* b, HWND w, const void* d, DWORD f)
+{
+    if (!g_in_present)
+        frame_tick("IDirect3DSwapChain9::Present");
+    return real_sc_present(self, a, b, w, d, f);
+}
+
+typedef HRESULT(WINAPI* GetSwapChainFn)(void*, UINT, void**);
+typedef HRESULT(WINAPI* CreateSwapChainFn)(void*, void*, void**);
+typedef ULONG(WINAPI* ReleaseFn)(void*);
+static CreateSwapChainFn real_create_sc;
+
+static void hook_swap_chain(void* sc)
+{
+    if (sc)
+        patch_vt(*(void***)sc, 3, (void*)my_sc_present, (void**)&real_sc_present);
+}
+
+static HRESULT WINAPI my_create_sc(void* self, void* pp, void** sc)
+{
+    HRESULT hr = real_create_sc(self, pp, sc);
+    if (SUCCEEDED(hr) && sc)
+        hook_swap_chain(*sc);
+    return hr;
 }
 
 #define TEXMEM_CAP 0x40000000u
@@ -258,6 +297,13 @@ static HRESULT WINAPI my_create_device(void* self, UINT ad, DWORD type, HWND w, 
         if (g_timing)
         {
             patch_vt(vt, 17, (void*)my_present, (void**)&real_present);
+            patch_vt(vt, 13, (void*)my_create_sc, (void**)&real_create_sc);
+            void* sc = NULL;
+            if (SUCCEEDED(((GetSwapChainFn)vt[14])(*dev, 0, &sc)) && sc)
+            {
+                hook_swap_chain(sc);
+                ((ReleaseFn)(*(void***)sc)[2])(sc);
+            }
             patch_vt(vt, 81, (void*)my_dp, (void**)&real_dp);
             patch_vt(vt, 82, (void*)my_dip, (void**)&real_dip);
             patch_vt(vt, 83, (void*)my_dpup, (void**)&real_dpup);
