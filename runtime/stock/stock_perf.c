@@ -6,8 +6,12 @@
  *
  * It also logs the first few exceptions (where they hit, as module+offset, and the module return
  * addresses on the stack) so a crash of the original game says where it was, and the video memory
- * the game is told it has. XIVLEGACY_STOCK_HOOKS=0 leaves the graphics calls alone: no frame
- * timing, only the crash lines, to tell a crash of the helper from one of the game. */
+ * the game is told it has. XIVLEGACY_STOCK_HOOKS=0 leaves the draw calls alone: no frame timing.
+ *
+ * One fix stays on either way: the video memory the game is told it has is capped at 1 GB, as our own
+ * client reports it. A card with 4 GB or more answers 0xFFC00000 and the 2010 game, reading it as a
+ * signed number, fails an assert while it sets up and its assert handler crashes on purpose. The
+ * assert's own message (file, line, test) is logged when that happens. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <cpuid.h>
@@ -54,6 +58,36 @@ static void where(uintptr_t a, char* out, size_t n)
 }
 
 static volatile LONG g_exceptions;
+static int g_timing = 1;
+
+/* the game's assert handler (0xA48B30) formats "file(line): <assert> (test) message" into a stack
+ * buffer, prints it, then writes to address 0 at 0xA48BC5: log the message it made */
+static int has_assert(const char* s, size_t n)
+{
+    for (size_t i = 0; i + 8 <= n; ++i)
+        if (memcmp(s + i, "<assert>", 8) == 0)
+            return 1;
+    return 0;
+}
+
+static void assert_text(const CONTEXT* c)
+{
+    for (int k = 0; k <= 16; k += 4)
+    {
+        const char* s = (const char*)(uintptr_t)(c->Esp + (DWORD)k);
+        MEMORY_BASIC_INFORMATION mi;
+        if (!VirtualQuery(s, &mi, sizeof mi) || mi.State != MEM_COMMIT)
+            return;
+        size_t n = 0;
+        while (n < 0x7ff && s[n] && (unsigned char)s[n] >= 0x09)
+            n++;
+        if (n > 8 && !s[n] && has_assert(s, n))
+        {
+            say("[stock] the game's assert: %.*s\n", (int)n, s);
+            return;
+        }
+    }
+}
 
 static LONG CALLBACK on_exception(EXCEPTION_POINTERS* ep)
 {
@@ -94,6 +128,8 @@ static LONG CALLBACK on_exception(EXCEPTION_POINTERS* ep)
             break;
         found++;
     }
+    if ((uintptr_t)ep->ExceptionRecord->ExceptionAddress == (uintptr_t)GetModuleHandleW(NULL) + 0x648bc5)
+        assert_text(ep->ContextRecord);
     say("[stock] exception %#lx at %s%s%s (eax %#lx ecx %#lx edx %#lx esi %#lx edi %#lx); stack:%s\n", (unsigned long)code, at,
         kind, fault, (unsigned long)ep->ContextRecord->Eax, (unsigned long)ep->ContextRecord->Ecx,
         (unsigned long)ep->ContextRecord->Edx, (unsigned long)ep->ContextRecord->Esi, (unsigned long)ep->ContextRecord->Edi,
@@ -181,13 +217,14 @@ static HRESULT WINAPI my_present(void* self, const RECT* a, const RECT* b, HWND 
     return real_present(self, a, b, w, d);
 }
 
+#define TEXMEM_CAP 0x40000000u
 static UINT WINAPI my_texmem(void* s)
 {
     UINT v = real_texmem(s);
     static LONG told;
     if (InterlockedIncrement(&told) <= 3)
-        say("[stock] the game asked for its video memory: %u MB (%#x bytes)\n", v >> 20, v);
-    return v;
+        say("[stock] the game asked for its video memory: %u MB%s\n", v >> 20, v > TEXMEM_CAP ? ", told 1024 MB" : "");
+    return v > TEXMEM_CAP ? TEXMEM_CAP : v;
 }
 
 static HRESULT WINAPI my_dp(void* s, DWORD t, UINT a, UINT b)
@@ -218,12 +255,15 @@ static HRESULT WINAPI my_create_device(void* self, UINT ad, DWORD type, HWND w, 
     {
         void** vt = *(void***)*dev;
         patch_vt(vt, 4, (void*)my_texmem, (void**)&real_texmem);
-        patch_vt(vt, 17, (void*)my_present, (void**)&real_present);
-        patch_vt(vt, 81, (void*)my_dp, (void**)&real_dp);
-        patch_vt(vt, 82, (void*)my_dip, (void**)&real_dip);
-        patch_vt(vt, 83, (void*)my_dpup, (void**)&real_dpup);
-        patch_vt(vt, 84, (void*)my_dipup, (void**)&real_dipup);
-        say("[stock] D3D9 device made (flags %#lx): frame timing on\n", (unsigned long)flags);
+        if (g_timing)
+        {
+            patch_vt(vt, 17, (void*)my_present, (void**)&real_present);
+            patch_vt(vt, 81, (void*)my_dp, (void**)&real_dp);
+            patch_vt(vt, 82, (void*)my_dip, (void**)&real_dip);
+            patch_vt(vt, 83, (void*)my_dpup, (void**)&real_dpup);
+            patch_vt(vt, 84, (void*)my_dipup, (void**)&real_dipup);
+        }
+        say("[stock] D3D9 device made (flags %#lx): frame timing %s\n", (unsigned long)flags, g_timing ? "on" : "off");
     }
     else
         say("[stock] D3D9 CreateDevice failed: %#lx\n", (unsigned long)hr);
@@ -284,8 +324,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
     AddVectoredExceptionHandler(1, on_exception);
     const char* hooks = getenv("XIVLEGACY_STOCK_HOOKS");
     if (hooks && strcmp(hooks, "0") == 0)
-        say("[stock] XIVLEGACY_STOCK_HOOKS=0: graphics calls left alone, no frame timing; crashes are still logged\n");
-    else
-        say(hook_import() ? "[stock] Direct3DCreate9 hooked\n" : "[stock] no Direct3DCreate9 import found: no frame timing\n");
+    {
+        g_timing = 0;
+        say("[stock] XIVLEGACY_STOCK_HOOKS=0: draw calls left alone, no frame timing\n");
+    }
+    say(hook_import() ? "[stock] Direct3DCreate9 hooked\n" : "[stock] no Direct3DCreate9 import found\n");
     return TRUE;
 }
