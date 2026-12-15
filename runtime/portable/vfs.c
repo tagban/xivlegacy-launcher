@@ -295,3 +295,14 @@ void vfs_note_missing(const char* guest, int path_missing)
         }
     miss_unlock();
 }
+
+void vfs_changed(const char* guest)
+{
+    char full[1024];
+    if (!static_full(guest, full, sizeof full))
+        return;
+    miss_lock();
+    memset(g_miss, 0, sizeof g_miss);
+    g_nmiss = 0;
+    miss_unlock();
+}

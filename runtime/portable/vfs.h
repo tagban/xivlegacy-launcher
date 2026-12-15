@@ -35,6 +35,10 @@ int vfs_known_missing(const char* guest);
  * the way was missing. */
 void vfs_note_missing(const char* guest, int path_missing);
 
+/* The guest is about to make or write a file or folder: under the static folder, the missing
+ * files remembered are forgotten. */
+void vfs_changed(const char* guest);
+
 const char* vfs_cwd(void);
 /* Changes the guest's current directory (it must exist). */
 int vfs_set_cwd(const char* guest);
