@@ -454,35 +454,29 @@ static int modifiers_down(void)
     return 0;
 }
 
-/* Space opens the chat line, then "!bug " is typed as text. Not while Ctrl (from Ctrl+F12), Alt or
- * Shift is still held: the game reads Ctrl+Space and the like as other commands. Space goes with its
- * key code and scan code both, for the window's messages and for DirectInput. */
-__attribute__((unused)) static void open_chat(void)
+/* "!bug " typed into the chat line the player clicked in first (the notice says to), once Ctrl, Alt
+ * and Shift are up: the original game doesn't take a Space to open the line from us, but takes text in
+ * an open one. It shows the player that the key worked. */
+static void type_bug(void)
 {
     for (int i = 0; i < 60 && modifiers_down(); ++i)
         Sleep(50);
     if (!game_window())
     {
-        stock_say("[bug] the game isn't the window in front: the chat line not opened\n");
+        stock_say("[bug] the game isn't the window in front: !bug not typed\n");
         return;
     }
-    if (modifiers_down())
-        stock_say("[bug] Ctrl, Alt or Shift still held: the chat line may not open\n");
-    UINT sent = key(VK_SPACE, 0x39, 0);
-    Sleep(80);
-    sent += key(VK_SPACE, 0x39, KEYEVENTF_KEYUP);
-    Sleep(250);
     char line[96];
     const char* tag = getenv("XIVLEGACY_BUG_TAG");
     snprintf(line, sizeof line, "!bug %s%s", tag && *tag ? tag : "", tag && *tag ? " " : "");
+    UINT sent = 0;
     for (const char* p = line; *p; ++p)
     {
         sent += key(0, (WORD)(unsigned char)*p, KEYEVENTF_UNICODE);
         sent += key(0, (WORD)(unsigned char)*p, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
         Sleep(30);
     }
-    stock_say("[bug] chat line: Space and \"%s\" typed (%u of %u keystrokes taken by Windows)\n", line, sent,
-              2u + 2u * (unsigned)strlen(line));
+    stock_say("[bug] \"%s\" typed into the chat line (%u of %u keystrokes taken by Windows)\n", line, sent, 2u * (unsigned)strlen(line));
 }
 
 static void report(const char* why)
@@ -529,10 +523,8 @@ static void report(const char* why)
                       "platform: Windows, Square Enix's original ffxivgame.exe (no translation)\nwindow: %ldx%ld\ngamepads: %d\naudio: %s\n",
                       r.right - r.left, r.bottom - r.top, pads(&l3r3), g_audio_state);
     post("client.txt", info, (size_t)il);
-    /* No chat line opened for the player (open_chat): the original game didn't take the helper's Space,
-     * and "!bug " typed with the chat closed would fire the keys' own commands. The player types
-     * "!bug <what happened>" in chat, which files the report with the files sent here. */
-    stock_say("[bug] files sent: type !bug and what happened in chat to file the report\n");
+    stock_say("[bug] files sent: type what happened after !bug in chat and press Enter to file the report\n");
+    type_bug();
 }
 
 static DWORD WINAPI key_thread(void* arg)

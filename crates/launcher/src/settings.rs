@@ -124,8 +124,8 @@ pub const SWITCHES: &[Switch] = &[
     },
     Switch {
         name: "XIVLEGACY_STOCK",
-        help: "Windows speed test: run Square Enix's original ffxivgame.exe with no translation and none of XIVLegacy's fixes or features; its frame rate goes to game.log",
-        choices: OFF_ON,
+        help: "Windows: On (the default) runs Square Enix's original ffxivgame.exe with XIVLegacy's fixes and features loaded into it, about twice as fast; Off runs our own translated client",
+        choices: &[("On", None), ("Off", Some("0"))],
     },
     Switch {
         name: "XIVLEGACY_STOCK_HOOKS",

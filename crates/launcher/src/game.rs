@@ -52,14 +52,16 @@ pub fn installed(dir: &Path) -> bool {
 }
 
 /// Whether this system's client is our own: the host plus a game module made on this machine.
-/// Always on macOS; on Windows unless XIVLEGACY_STOCK=1 asks for the stock ffxivgame.exe.
+/// Always on macOS; on Windows only when XIVLEGACY_STOCK=0 turns the original ffxivgame.exe (the
+/// Windows default since 0.1.40) off.
 pub fn uses_module() -> bool {
-    cfg!(target_os = "macos") || (cfg!(windows) && std::env::var_os("XIVLEGACY_STOCK").is_none())
+    uses_module_with(std::env::var("XIVLEGACY_STOCK").map_or(true, |v| v != "0"))
 }
 
-/// uses_module, with the Settings screen's XIVLEGACY_STOCK switch (Windows speed test) as well.
+/// uses_module, with the Settings screen's XIVLEGACY_STOCK switch: on Windows, true runs the original
+/// game with the stock helper.
 pub fn uses_module_with(stock_switch: bool) -> bool {
-    uses_module() && !(cfg!(windows) && stock_switch)
+    cfg!(target_os = "macos") || (cfg!(windows) && !stock_switch)
 }
 
 /// The host program: in the app bundle's Helpers on macOS, beside XIVLegacy.exe on Windows.

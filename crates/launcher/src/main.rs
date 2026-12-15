@@ -398,7 +398,7 @@ impl App {
                     ctx.request_repaint();
                 };
                 // The stock exe needs 2010's DirectX; our client doesn't use it.
-                let stock = game_settings.switches.get("XIVLEGACY_STOCK").is_some_and(|v| v == "1");
+                let stock = game_settings.switches.get("XIVLEGACY_STOCK").is_none_or(|v| v != "0");
                 if !game::uses_module_with(stock) {
                     dx::ensure(&dir, &say)?;
                 }
