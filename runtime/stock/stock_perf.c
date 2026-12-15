@@ -107,7 +107,8 @@ static LONG CALLBACK on_exception(EXCEPTION_POINTERS* ep)
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     /* only the kinds that kill a process; C++ throws, debugger notes and guard pages pass quietly */
     if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_INT_DIVIDE_BY_ZERO
-        && code != EXCEPTION_PRIV_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW && code != 0xC0000409)
+        && code != EXCEPTION_PRIV_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW && code != 0xC0000409
+        && code != EXCEPTION_BREAKPOINT)
         return EXCEPTION_CONTINUE_SEARCH;
     if (InterlockedIncrement(&g_exceptions) > 8)
         return EXCEPTION_CONTINUE_SEARCH;

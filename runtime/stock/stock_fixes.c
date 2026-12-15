@@ -123,8 +123,10 @@ static int write_code(uint32_t at, const void* bytes, size_t n)
 
 /* Hooks `at`: the n bytes there (whole, position-independent instructions, n >= 5, matching `expect`)
  * move into the stub after the guard's call; `back` (0: none, the moved bytes end in a ret) is where
- * the stub goes on. */
-static int detour(const char* name, uint32_t at, const uint8_t* expect, size_t n, uint32_t back, Guard guard)
+ * the stub goes on. With `call_to`, the n bytes are instead one `call rel32` to it, made by the stub
+ * BEFORE the guard (a guard on what the call returned). No other code may jump into at+1 .. at+n-1:
+ * those bytes become int3s (tools: grep the exe's disassembly for branches into the range). */
+static int detour_ex(const char* name, uint32_t at, const uint8_t* expect, size_t n, uint32_t back, Guard guard, uint32_t call_to)
 {
     if (memcmp((void*)(uintptr_t)at, expect, n) != 0)
     {
@@ -137,16 +139,24 @@ static int detour(const char* name, uint32_t at, const uint8_t* expect, size_t n
         return 0;
     uint8_t* s = pool + used;
     size_t k = 0;
+    int32_t rel;
+    if (call_to)
+    {
+        s[k++] = 0xE8;                              /* call the original target */
+        rel = (int32_t)(call_to - (uint32_t)(uintptr_t)(s + k + 4));
+        memcpy(s + k, &rel, 4), k += 4;
+    }
     s[k++] = 0x9C;                                  /* pushfd */
     s[k++] = 0x60;                                  /* pushad */
     s[k++] = 0x54;                                  /* push esp: the Regs */
     s[k++] = 0xE8;                                  /* call guard */
-    int32_t rel = (int32_t)((uintptr_t)guard - (uintptr_t)(s + k + 4));
+    rel = (int32_t)((uintptr_t)guard - (uintptr_t)(s + k + 4));
     memcpy(s + k, &rel, 4), k += 4;
     s[k++] = 0x83, s[k++] = 0xC4, s[k++] = 0x04;    /* add esp, 4 */
     s[k++] = 0x61;                                  /* popad */
     s[k++] = 0x9D;                                  /* popfd */
-    memcpy(s + k, expect, n), k += n;               /* what the jmp replaced */
+    if (!call_to)
+        memcpy(s + k, expect, n), k += n;           /* what the jmp replaced */
     if (back)
     {
         s[k++] = 0xE9;                              /* jmp back */
@@ -166,9 +176,15 @@ static int detour(const char* name, uint32_t at, const uint8_t* expect, size_t n
     return 1;
 }
 
+static int detour(const char* name, uint32_t at, const uint8_t* expect, size_t n, uint32_t back, Guard guard)
+{
+    return detour_ex(name, at, expect, n, back, guard, 0);
+}
+
 /* ---- the guards (see xiv_crashlog.c for each crash) --------------------------------------------- */
 
-/* 0x610D55, right after 0x610D30 finds an actor by id: anything but a whole, live CharaActor is not
+/* After 0x610D30's call of the id map's find (0x610D50: call 0x7D2A50; our client hooks the test at
+ * 0x610D55, but 0x610D3B jumps to 0x610D59, inside it): anything but a whole, live CharaActor is not
  * found (the camera once took a BgObjActor under the "no actor" id 0xC0000000 for one). */
 static void guard_actor_lookup(Regs* r)
 {
@@ -179,8 +195,7 @@ static void guard_actor_lookup(Regs* r)
     if (is_chara(a) && readable(a + 0x1000) && readable(a + CHARA_EFFECT + 0x100))
         return;
     if (InterlockedIncrement(&logged) <= 32)
-        stock_say("[actors] id lookup for %08x found %08x, which is not a live CharaActor: not found\n",
-                  readable(game_esp(r) - 4) ? rd32(game_esp(r) - 4) : 0, a);
+        stock_say("[actors] id lookup found %08x, which is not a live CharaActor: not found\n", a);
     r->eax = 0;
 }
 
@@ -249,9 +264,9 @@ void stock_fixes_apply(void)
     }
     stock_say("[stock] %u of %u instruction patches applied\n", done, (unsigned)(sizeof STOCK_PATCHES / sizeof STOCK_PATCHES[0]));
 
-    /* test eax, eax; jne +2; xor eax, eax; ret */
-    static const uint8_t LOOKUP[] = { 0x85, 0xC0, 0x75, 0x02, 0x33, 0xC0, 0xC3 };
-    detour("actor id lookup check", 0x610D55, LOOKUP, sizeof LOOKUP, 0, guard_actor_lookup);
+    /* call 0x7D2A50 (the id map's find) */
+    static const uint8_t LOOKUP[] = { 0xE8, 0xFB, 0x1C, 0x1C, 0x00 };
+    detour_ex("actor id lookup check", 0x610D50, LOOKUP, sizeof LOOKUP, 0x610D55, guard_actor_lookup, 0x7D2A50);
     /* mov al, [esi + 0xa]; cmp al, 0x80 */
     static const uint8_t TEXTURE[] = { 0x8A, 0x46, 0x0A, 0x3C, 0x80 };
     detour("texture bind check", 0xC1D4A8, TEXTURE, sizeof TEXTURE, 0xC1D4AD, guard_texture_bind);
