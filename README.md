@@ -84,11 +84,11 @@ for a native Linux build.
 
 ## Reporting a bug
 
-Something wrong in the game? Press **Ctrl+F12**, or on a controller or Steam
-Deck press **both sticks in and hold them for a second**. XIVLegacy takes a
-screenshot and sends it to the server with the end of the game's and the
-launcher's logs, then opens the chat line with `!bug ` typed for you: say what
-happened and press Enter. The server adds where your character is standing.
+Something wrong in the game? **Click in the chat line first**, then press
+**Ctrl+F12** (**Alt+F12** on some PCs), or on a controller or Steam Deck press
+**both sticks in and hold them for a second**. XIVLegacy takes a screenshot and
+sends it to the server with the end of the game's and the launcher's logs. Then
+type `!bug` and what happened in chat, and press Enter. The server adds where your character is standing.
 You can also just type `!bug <what happened>` in chat, without the screenshot.
 
 The game is slow for you? Play a few minutes, then press **Ctrl+F12** and type

@@ -124,6 +124,20 @@ def compile_stale(sources, objdir, flags, header_dirs=(), cc=None):
 PATCHES = 'meta/ffxivgame.2012.09.19.0001.patches.json'
 
 
+
+def write_stock_patches(out):
+    """PATCHES as a C table for the original exe's helper (runtime/stock/stock_fixes.c)"""
+    patches = json.load(open(PATCHES))['patches']
+    lines = ['/* made by tools/build.py from ' + PATCHES + ' */',
+             'typedef struct { unsigned va, len; const unsigned char* bytes; } StockPatch;',
+             'static const StockPatch STOCK_PATCHES[] = {']
+    for p in patches:
+        b = bytes.fromhex(p['bytes'].replace(' ', ''))
+        lines.append('    { %s, %d, (const unsigned char*)"%s" },' % (p['va'], len(b), ''.join('\\x%02x' % c for c in b)))
+    lines.append('};')
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    open(out, 'w').write('\n'.join(lines) + '\n')
+
 def patch_stamp(path):
     """crates/recomp's patch_stamp over a patches.json: FNV-1a 64 of '<va 08x>:<bytes hex>;' per patch"""
     h = 0xcbf29ce484222325
@@ -256,7 +270,20 @@ def host(args):
         import shutil
         shutil.copy(os.path.join(WIN_SDL, 'bin', 'SDL3.dll'), os.path.join(ROOT, 'build', 'win', 'SDL3.dll'))
         shutil.copy(os.path.join(WIN_WGPU, 'lib', 'wgpu_native.dll'), os.path.join(ROOT, 'build', 'win', 'wgpu_native.dll'))
-        print('built build/win/xivlegacy-host.exe (with SDL3.dll and wgpu_native.dll beside it)')
+        # the original exe's speed-test helper (runtime/stock): 32-bit, as the game is
+        write_stock_patches('build/win/stock_patches.h')
+        # with our client's game-data modules and its Windows platform layer, compiled unchanged
+        run(['zig', 'cc', '-target', 'x86-windows-gnu', '-O2', '-shared', '-Ibuild/win', '-iquote', 'runtime', '-iquote', 'runtime/portable',
+             '-o', 'build/win/xivlegacy-stock.dll',
+             'runtime/stock/stock_perf.c', 'runtime/stock/stock_fixes.c', 'runtime/stock/stock_report.c',
+             'runtime/stock/stock_files.c', 'runtime/stock/stock_features.c', 'runtime/portable/plat_win.c',
+             'runtime/portable/xiv_knockback.c', 'runtime/portable/xiv_knockback_game.c', 'runtime/portable/xiv_monster_cam.c', 'runtime/portable/xiv_ctimer.c',
+             'runtime/portable/xiv_journalmap.c', 'runtime/portable/xiv_logtabs.c', 'runtime/portable/xiv_monster_moves.c',
+             'runtime/portable/xiv_monster_points.c', 'runtime/portable/xiv_notice.c', 'runtime/portable/xiv_partynpc.c',
+             '-lws2_32', '-lole32', '-luuid', '-lshell32', '-lsynchronization'])
+        run(['zig', 'cc', '-target', 'x86-windows-gnu', '-O2', '-o', 'build/win/xivlegacy-inject32.exe',
+             'runtime/stock/stock_inject.c', '-lshell32'])
+        print('built build/win/xivlegacy-host.exe (with SDL3.dll, wgpu_native.dll and the stock helper beside it)')
         return
     objdir, flags = runtime_objdir('host'), ['-O1', '-Wall', '-DXIVLEGACY_SPLIT'] + RUNTIME_FLAGS
     flags_changed(objdir, flags)

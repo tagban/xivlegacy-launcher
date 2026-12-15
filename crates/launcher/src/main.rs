@@ -398,10 +398,11 @@ impl App {
                     ctx.request_repaint();
                 };
                 // The stock exe needs 2010's DirectX; our client doesn't use it.
-                if !game::uses_module() {
+                let stock = game_settings.switches.get("XIVLEGACY_STOCK").is_none_or(|v| v != "0");
+                if !game::uses_module_with(stock) {
                     dx::ensure(&dir, &say)?;
                 }
-                let module = if game::uses_module() {
+                let module = if game::uses_module_with(stock) {
                     let last = std::sync::Mutex::new((make::Step::Compiler, usize::MAX));
                     let prog = |step: make::Step, done: usize, total: usize| {
                         // at most one update per percent

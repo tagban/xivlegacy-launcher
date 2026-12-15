@@ -123,6 +123,21 @@ pub const SWITCHES: &[Switch] = &[
         choices: &[("Default", None), ("On", Some("1")), ("Off", Some("0"))],
     },
     Switch {
+        name: "XIVLEGACY_STOCK",
+        help: "Windows: On (the default) runs Square Enix's original ffxivgame.exe with XIVLegacy's fixes and features loaded into it, about twice as fast; Off runs our own translated client",
+        choices: &[("On", None), ("Off", Some("0"))],
+    },
+    Switch {
+        name: "XIVLEGACY_STOCK_HOOKS",
+        help: "with XIVLEGACY_STOCK: Off leaves the original game's graphics alone (no frame timing), to tell a crash of the timing helper from one of the game",
+        choices: &[("On", None), ("Off", Some("0"))],
+    },
+    Switch {
+        name: "XIVLEGACY_STOCK_FIXES",
+        help: "with XIVLEGACY_STOCK: Off runs the original game exactly as it shipped, without our fixes for its own crashes",
+        choices: &[("On", None), ("Off", Some("0"))],
+    },
+    Switch {
         name: "XIVLEGACY_PACEPIPE",
         help: "with the main loop beside the guest lock, its next tick runs while the frame draws; Off waits for it",
         choices: &[("On", None), ("Off", Some("0"))],

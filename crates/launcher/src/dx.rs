@@ -98,7 +98,7 @@ mod imp {
             Ok(hex::encode(h.finalize()) == REDIST_SHA256)
         };
         if !ok(&exe)? {
-            say("Downloading DirectX from Microsoft (100 MB)…");
+            say("Downloading DirectX from Microsoft (100 MB, only once: the game needs it)…");
             let agent = ureq::AgentBuilder::new().timeout_read(Duration::from_secs(60)).build();
             let mut body = agent.get(REDIST_URL).call().context("downloading DirectX")?.into_reader();
             let mut out = std::fs::File::create(&exe)?;

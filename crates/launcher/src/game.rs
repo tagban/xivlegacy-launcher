@@ -9,7 +9,8 @@
 //!   doesn't look like the far future of the build's SERVER_UTC.
 //!
 //! The game is also held to at most 15 processor cores; with more it crashes
-//! at start-up. (These facts follow Seventh Umbral and Garlemald Client.)
+//! at start-up. Its own start-up calls that widen its affinity back to every
+//! core are skipped, or the cap doesn't hold. (These facts follow Seventh Umbral and Garlemald Client.)
 
 use std::path::Path;
 
@@ -22,6 +23,15 @@ pub const LOBBY_HOST_SLOT: usize = 0x14;
 pub const CLOCK_PATCH_RVA: u32 = 0x9A15E3;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const CLOCK_PATCH: [u8; 5] = [0xB8, 0x12, 0xE8, 0xE0, 0x50];
+/// At start-up the game calls SetProcessAffinityMask(process, 0xFFFFFFFF) and
+/// SetThreadAffinityMask(thread, 0xFFFFFFFF), undoing the 15-core cap below; with 16 or more
+/// processors its effect threads then fail an assert (ThreadManager::CreateEffectThread_) and the
+/// game crashes before its title screen. Each `call [import]` becomes `add esp, 8` (the two
+/// arguments the call would have taken off) and NOPs.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const AFFINITY_CALL_RVAS: [u32; 2] = [0x36A1, 0x36B0];
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const AFFINITY_SKIP: [u8; 6] = [0x83, 0xC4, 0x08, 0x90, 0x90, 0x90];
 #[cfg_attr(not(windows), allow(dead_code))]
 const RETAIL_LOBBY: &[u8] = b"lobby01.ffxiv.com\0";
 
@@ -42,9 +52,16 @@ pub fn installed(dir: &Path) -> bool {
 }
 
 /// Whether this system's client is our own: the host plus a game module made on this machine.
-/// Always on macOS; on Windows unless XIVLEGACY_STOCK=1 asks for the stock ffxivgame.exe.
+/// Always on macOS; on Windows only when XIVLEGACY_STOCK=0 turns the original ffxivgame.exe (the
+/// Windows default since 0.1.40) off.
 pub fn uses_module() -> bool {
-    cfg!(target_os = "macos") || (cfg!(windows) && std::env::var_os("XIVLEGACY_STOCK").is_none())
+    uses_module_with(std::env::var("XIVLEGACY_STOCK").map_or(true, |v| v != "0"))
+}
+
+/// uses_module, with the Settings screen's XIVLEGACY_STOCK switch: on Windows, true runs the original
+/// game with the stock helper.
+pub fn uses_module_with(stock_switch: bool) -> bool {
+    cfg!(target_os = "macos") || (cfg!(windows) && !stock_switch)
 }
 
 /// The host program: in the app bundle's Helpers on macOS, beside XIVLegacy.exe on Windows.
@@ -186,6 +203,26 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
 
     let slot = host_slot(host)?;
     let exe = game_dir.join("ffxivgame.exe");
+    // the speed-test helper's log (runtime/stock): game.log, the last one kept as game.prev.log
+    let logs = crate::config::dir().join("logs");
+    std::fs::create_dir_all(&logs)?;
+    let _ = std::fs::rename(logs.join("game.log"), logs.join("game.prev.log"));
+    let _ = std::fs::write(logs.join("game.log"), b"");
+    // inherited by the game (CreateProcessW passes this process's environment): the Settings
+    // screen's switches too, which the helper reads (XIVLEGACY_STOCK_HOOKS)
+    for (k, v) in env {
+        match v {
+            Some(v) => unsafe { std::env::set_var(k, v) },
+            None => unsafe { std::env::remove_var(k) },
+        }
+    }
+    unsafe { std::env::set_var("XIVLEGACY_LOGS", &logs) };
+    // for the helper's bug reports (runtime/stock/stock_report.c), as our own client gets them
+    unsafe {
+        std::env::set_var("XIVLEGACY_LOBBY", host);
+        std::env::set_var("XIVLEGACY_SESSION", session_id);
+        std::env::set_var("XIVLEGACY_LAUNCHER_LOG", crate::config::dir().join("launcher.log"));
+    }
     let arg = crate::sqex::launch_arg(session_id, unsafe { GetTickCount() })?;
     let wide = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
     let mut cmd = wide(format!("\"{}\" {arg}", exe.display()).as_ref());
@@ -245,6 +282,13 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
         s[..slot.len()].copy_from_slice(&slot);
         write(pi.hProcess, base + LOBBY_HOST_RVA, &s)?;
         write(pi.hProcess, base + CLOCK_PATCH_RVA, &CLOCK_PATCH)?;
+        for rva in AFFINITY_CALL_RVAS {
+            if read(pi.hProcess, base + rva, 2)? == [0xFF, 0x15] {
+                write(pi.hProcess, base + rva, &AFFINITY_SKIP)?;
+            } else {
+                crate::config::log(&format!("the game's affinity call at {rva:#x} doesn't match; left alone"));
+            }
+        }
 
         let (mut mask, mut system) = (0usize, 0usize);
         if unsafe { GetProcessAffinityMask(pi.hProcess, &mut mask, &mut system) } != 0 && mask.count_ones() > 15 {
@@ -256,6 +300,7 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
             }
             unsafe { SetProcessAffinityMask(pi.hProcess, keep) };
         }
+        inject_stock_helper(pi.dwProcessId);
         Ok(())
     })()
     .context("preparing the game");
@@ -272,7 +317,7 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
         unsafe { CloseHandle(pi.hProcess) };
         return Err(e);
     }
-    crate::config::log(&format!("game started (pid {}) for {host}", pi.dwProcessId));
+    crate::config::log(&format!("game started (pid {}) for {host}: the original ffxivgame.exe, no translation", pi.dwProcessId));
     // A game that closes within its first half minute failed to start: say how.
     let early = unsafe { WaitForSingleObject(pi.hProcess, EARLY_EXIT_MS) } == WAIT_OBJECT_0;
     let mut code = 0u32;
@@ -289,6 +334,30 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
 
 #[cfg(windows)]
 const EARLY_EXIT_MS: u32 = 30_000;
+
+/// Loads the speed-test helper (runtime/stock: frame timing into game.log) into the original game,
+/// still suspended, with the 32-bit injector beside the host. A failure is logged and the game
+/// runs without it.
+#[cfg(windows)]
+fn inject_stock_helper(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    let Ok(host) = host_program() else {
+        crate::config::log("stock helper: no host folder, the game runs without frame timing");
+        return;
+    };
+    let dir = host.parent().map(Path::to_path_buf).unwrap_or_default();
+    let (inject, dll) = (dir.join("xivlegacy-inject32.exe"), dir.join("xivlegacy-stock.dll"));
+    if !inject.is_file() || !dll.is_file() {
+        crate::config::log("stock helper: not in this build, the game runs without frame timing");
+        return;
+    }
+    let out = std::process::Command::new(&inject).arg(pid.to_string()).arg(&dll).creation_flags(0x0800_0000).output();
+    match out {
+        Ok(o) if o.status.success() => crate::config::log("stock helper loaded (frame timing in game.log)"),
+        Ok(o) => crate::config::log(&format!("stock helper failed: {}", String::from_utf8_lossy(&o.stderr).trim())),
+        Err(e) => crate::config::log(&format!("stock helper failed to run: {e}")),
+    }
+}
 
 
 /// What a Windows exit code from a game that closed at start-up means.
