@@ -5,8 +5,8 @@
  * gamepad. The next frame shown is copied from the back buffer (stock_report_frame, from the Present
  * hooks) and saved as XIVLEGACY_LOGS\bug-report.png; it goes with the ends of game.log, game.prev.log
  * and the launcher's log (session id and home folder taken out) and a client.txt to the server's web
- * front (POST http://<XIVLEGACY_LOBBY>:54993/bug/attach/<file>, the session id as the bearer), then the
- * chat line opens with "!bug " typed, as in our client.
+ * front (POST http://<XIVLEGACY_LOBBY>:54993/bug/attach/<file>, the session id as the bearer). Unlike
+ * our client it doesn't open the chat line: the player types "!bug <what happened>" there.
  *
  * Sound: the launcher's XIVLEGACY_NOAUDIO (sound off) and XIVLEGACY_VOLUME (percent) become the
  * game's own volume in Windows' per-app mixer (the session of this process on every playback device),
@@ -457,7 +457,7 @@ static int modifiers_down(void)
 /* Space opens the chat line, then "!bug " is typed as text. Not while Ctrl (from Ctrl+F12), Alt or
  * Shift is still held: the game reads Ctrl+Space and the like as other commands. Space goes with its
  * key code and scan code both, for the window's messages and for DirectInput. */
-static void open_chat(void)
+__attribute__((unused)) static void open_chat(void)
 {
     for (int i = 0; i < 60 && modifiers_down(); ++i)
         Sleep(50);
@@ -529,7 +529,10 @@ static void report(const char* why)
                       "platform: Windows, Square Enix's original ffxivgame.exe (no translation)\nwindow: %ldx%ld\ngamepads: %d\naudio: %s\n",
                       r.right - r.left, r.bottom - r.top, pads(&l3r3), g_audio_state);
     post("client.txt", info, (size_t)il);
-    open_chat();
+    /* No chat line opened for the player (open_chat): the original game didn't take the helper's Space,
+     * and "!bug " typed with the chat closed would fire the keys' own commands. The player types
+     * "!bug <what happened>" in chat, which files the report with the files sent here. */
+    stock_say("[bug] files sent: type !bug and what happened in chat to file the report\n");
 }
 
 static DWORD WINAPI key_thread(void* arg)
