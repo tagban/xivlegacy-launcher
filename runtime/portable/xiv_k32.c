@@ -161,7 +161,15 @@ static void sh_GetFileAttributesW(Guest* g)
     uint32_t a[1] = { path };
     uint32_t r = call_shim(g, "kernel32.dll", "GetFileAttributesA", 1, a);
     if (r == 0xFFFFFFFFu && path)
-        rt_log("[recomp] GetFileAttributesW(%s): not found\n", (const char*)GUEST_PTR(path));
+    {
+        /* The game asks for many optional files that 1.23b never shipped (7,700 in one play
+         * session): the first 100 are logged, then one in 1,000, so they don't push the start of
+         * the log out of a bug report. */
+        static uint32_t missing;
+        if (++missing <= 100 || missing % 1000 == 0)
+            rt_log("[recomp] GetFileAttributesW(%s): not found%s\n", (const char*)GUEST_PTR(path),
+                missing == 100 ? " (further misses: one in 1,000 logged)" : "");
+    }
     if (path)
         gheap_free(path);
     RET(r, 1);

@@ -36,6 +36,8 @@ static uint64_t g_chord_since; /* when L3+R3 went down together; 0 while not */
 static int g_chord_fired;
 static int g_l3, g_r3;
 
+const char* xaudio2_state(void); /* xaudio2.c */
+
 void bug_report_init(const char* session_id)
 {
     snprintf(g_session, sizeof g_session, "%s", session_id ? session_id : "");
@@ -243,15 +245,15 @@ static void capture(void* arg)
     const char* ll = getenv("XIVLEGACY_LAUNCHER_LOG");
     if (ll && *ll)
         post_file("launcher.log", ll, 1);
-    char info[512];
+    char info[768];
     int w = 0, h = 0;
     int n = 0;
     SDL_Window** ws = SDL_GetWindows(&n);
     if (ws && n)
         SDL_GetWindowSizeInPixels(ws[0], &w, &h);
     SDL_free(ws);
-    int il = snprintf(info, sizeof info, "platform: %s\nwindow: %dx%d\ngamepads: %d\n", SDL_GetPlatform(), w, h,
-        SDL_HasGamepad() ? 1 : 0);
+    int il = snprintf(info, sizeof info, "platform: %s\nwindow: %dx%d\ngamepads: %d\naudio: %s\n", SDL_GetPlatform(), w,
+        h, SDL_HasGamepad() ? 1 : 0, xaudio2_state());
     post("client.txt", info, (size_t)il);
     open_chat();
     g_busy = 0;
