@@ -215,6 +215,12 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
         }
     }
     unsafe { std::env::set_var("XIVLEGACY_LOGS", &logs) };
+    // for the helper's bug reports (runtime/stock/stock_report.c), as our own client gets them
+    unsafe {
+        std::env::set_var("XIVLEGACY_LOBBY", host);
+        std::env::set_var("XIVLEGACY_SESSION", session_id);
+        std::env::set_var("XIVLEGACY_LAUNCHER_LOG", crate::config::dir().join("launcher.log"));
+    }
     let arg = crate::sqex::launch_arg(session_id, unsafe { GetTickCount() })?;
     let wide = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
     let mut cmd = wide(format!("\"{}\" {arg}", exe.display()).as_ref());

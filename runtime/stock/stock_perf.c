@@ -44,7 +44,9 @@ void stock_say(const char* fmt, ...)
     fflush(g_log);
 }
 
-void stock_fixes_apply(void); /* stock_fixes.c */
+void stock_fixes_apply(void);                         /* stock_fixes.c */
+void stock_report_start(void);                        /* stock_report.c */
+void stock_report_frame(void* swap_chain, void* device); /* stock_report.c */
 
 typedef HRESULT(WINAPI* CreateDeviceFn)(void*, UINT, DWORD, HWND, DWORD, void*, void**);
 typedef HRESULT(WINAPI* PresentFn)(void*, const RECT*, const RECT*, HWND, const void*);
@@ -236,6 +238,7 @@ static __thread int g_in_present;
 static HRESULT WINAPI my_present(void* self, const RECT* a, const RECT* b, HWND w, const void* d)
 {
     frame_tick("IDirect3DDevice9::Present");
+    stock_report_frame(NULL, self);
     g_in_present = 1; /* if the runtime's Present goes through the swap chain's, count it once */
     HRESULT hr = real_present(self, a, b, w, d);
     g_in_present = 0;
@@ -247,7 +250,10 @@ static ScPresentFn real_sc_present;
 static HRESULT WINAPI my_sc_present(void* self, const RECT* a, const RECT* b, HWND w, const void* d, DWORD f)
 {
     if (!g_in_present)
+    {
         frame_tick("IDirect3DSwapChain9::Present");
+        stock_report_frame(self, NULL);
+    }
     return real_sc_present(self, a, b, w, d, f);
 }
 
@@ -383,6 +389,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
     say("[stock] helper loaded into the original ffxivgame.exe\n");
     AddVectoredExceptionHandler(1, on_exception);
     stock_fixes_apply();
+    stock_report_start();
     const char* hooks = getenv("XIVLEGACY_STOCK_HOOKS");
     if (hooks && strcmp(hooks, "0") == 0)
     {

@@ -273,7 +273,8 @@ def host(args):
         # the original exe's speed-test helper (runtime/stock): 32-bit, as the game is
         write_stock_patches('build/win/stock_patches.h')
         run(['zig', 'cc', '-target', 'x86-windows-gnu', '-O2', '-shared', '-Ibuild/win', '-o', 'build/win/xivlegacy-stock.dll',
-             'runtime/stock/stock_perf.c', 'runtime/stock/stock_fixes.c'])
+             'runtime/stock/stock_perf.c', 'runtime/stock/stock_fixes.c', 'runtime/stock/stock_report.c',
+             '-lws2_32', '-lole32', '-luuid'])
         run(['zig', 'cc', '-target', 'x86-windows-gnu', '-O2', '-o', 'build/win/xivlegacy-inject32.exe',
              'runtime/stock/stock_inject.c', '-lshell32'])
         print('built build/win/xivlegacy-host.exe (with SDL3.dll, wgpu_native.dll and the stock helper beside it)')
