@@ -232,6 +232,8 @@ static void sh_CreateFileA(Guest* g)
     if (filelog)
         rt_log("[k32] CreateFile %s%s\n", ARGS(0), existed ? "" : " (missing)");
     int flags = ((access & GENERIC_READ) || !(access & GENERIC_WRITE) ? PLAT_READ : 0) | ((access & GENERIC_WRITE) ? PLAT_WRITE : 0);
+    if (flags & PLAT_WRITE)
+        vfs_changed(ARGS(0));
     switch (disp)
     {
     case 1: flags |= PLAT_CREATE | PLAT_EXCL; break;     /* CREATE_NEW */
@@ -407,6 +409,8 @@ static void sh_DeleteFileA(Guest* g)
 
 static void sh_CreateDirectoryA(Guest* g)
 {
+    if (ARG(0))
+        vfs_changed(ARGS(0));
     char host[1400];
     if (!host_of(ARG(0), host, sizeof host))
     {
@@ -445,6 +449,8 @@ static void sh_RemoveDirectoryA(Guest* g)
 
 static void sh_MoveFileA(Guest* g)
 {
+    if (ARG(1))
+        vfs_changed(ARGS(1));
     char a[1400], b[1400];
     if (!host_of(ARG(0), a, sizeof a) || !host_of(ARG(1), b, sizeof b))
         RET(0, 2);
@@ -468,6 +474,16 @@ static void sh_GetFileAttributesA(Guest* g)
 {
     char host[1400];
     PlatStat st;
+    int known = ARG(0) ? vfs_known_missing(ARGS(0)) : 0;
+    if (known)
+    {
+        static uint32_t hits;
+        if (++hits == 1 || hits % 10000 == 0)
+            rt_log("[files] %u repeat checks for missing game files answered from memory (first: %s)\n", hits,
+                hits == 1 ? (const char*)GUEST_PTR(ARG(0)) : "-");
+        gt_set_error(win32_error(known == 2 ? PLAT_PATH_NOT_FOUND : PLAT_NOT_FOUND));
+        RET(0xFFFFFFFFu, 1);
+    }
     if (!host_of(ARG(0), host, sizeof host))
     {
         if (vfs_is_mount_ancestor(ARGS(0)))
@@ -477,6 +493,8 @@ static void sh_GetFileAttributesA(Guest* g)
     if (!plat_stat(host, &st))
     {
         fail_plat();
+        if (plat_error() == PLAT_NOT_FOUND || plat_error() == PLAT_PATH_NOT_FOUND)
+            vfs_note_missing(ARGS(0), plat_error() == PLAT_PATH_NOT_FOUND);
         RET(0xFFFFFFFFu, 1);
     }
     RET(attributes(&st), 1);
@@ -809,6 +827,8 @@ static void sh_CreateFileW(Guest* g)
 /* CopyFileA(existing, new, bFailIfExists) */
 static void sh_CopyFileA(Guest* g)
 {
+    if (ARG(1))
+        vfs_changed(ARGS(1));
     char from[1400], to[1400];
     if (!host_of(ARG(0), from, sizeof from) || !host_of(ARG(1), to, sizeof to))
         RET(0, 3);

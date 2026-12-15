@@ -160,11 +160,11 @@ static void sh_GetFileAttributesW(Guest* g)
     uint32_t path = w_to_guest_utf8(ARG(0));
     uint32_t a[1] = { path };
     uint32_t r = call_shim(g, "kernel32.dll", "GetFileAttributesA", 1, a);
-    if (r == 0xFFFFFFFFu && path)
+    /* The game checks again and again for optional files 1.23b never shipped (7,700 checks in one
+     * play session): under the install's game data they are answered from memory and not logged
+     * (vfs_set_static). Elsewhere the first 100 misses are logged, then one in 1,000. */
+    if (r == 0xFFFFFFFFu && path && !vfs_is_static((const char*)GUEST_PTR(path)))
     {
-        /* The game asks for many optional files that 1.23b never shipped (7,700 in one play
-         * session): the first 100 are logged, then one in 1,000, so they don't push the start of
-         * the log out of a bug report. */
         static uint32_t missing;
         if (++missing <= 100 || missing % 1000 == 0)
             rt_log("[recomp] GetFileAttributesW(%s): not found%s\n", (const char*)GUEST_PTR(path),

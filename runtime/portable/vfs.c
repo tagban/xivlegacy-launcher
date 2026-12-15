@@ -201,3 +201,108 @@ int vfs_set_cwd(const char* guest)
     strcpy(g_cwd, full);
     return 1;
 }
+
+/* --- the static folder and its missing files -------------------------------------------------- */
+
+static char g_static[512];
+static size_t g_static_len;
+#define MISS_SLOTS 16384u /* about 800 distinct misses in an hour of play */
+static uint64_t g_miss[MISS_SLOTS];
+static unsigned g_nmiss;
+static int g_miss_lock;
+
+void vfs_set_static(const char* guest_prefix)
+{
+    if (vfs_full_path(guest_prefix, g_static, sizeof g_static))
+        g_static_len = strlen(g_static);
+}
+
+/* the full guest path when it lies under the static folder */
+static int static_full(const char* guest, char* full, size_t n)
+{
+    if (!g_static_len || !guest || !vfs_full_path(guest, full, n))
+        return 0;
+    size_t l = g_static_len;
+    if (strlen(full) <= l || full[l] != '\\')
+        return 0;
+    for (size_t k = 0; k < l; ++k)
+        if (lower((unsigned char)full[k]) != lower((unsigned char)g_static[k]))
+            return 0;
+    return 1;
+}
+
+int vfs_is_static(const char* guest)
+{
+    char full[1024];
+    return static_full(guest, full, sizeof full);
+}
+
+static uint64_t path_hash(const char* full)
+{
+    uint64_t h = 1469598103934665603ull; /* FNV-1a, case folded */
+    for (const unsigned char* p = (const unsigned char*)full; *p; ++p)
+        h = (h ^ (uint64_t)lower(*p)) * 1099511628211ull;
+    return (h & ~1ull) ? (h & ~1ull) : 2; /* the low bit holds which error it was */
+}
+
+static void miss_lock(void)
+{
+    while (__atomic_exchange_n(&g_miss_lock, 1, __ATOMIC_ACQUIRE))
+        ;
+}
+
+static void miss_unlock(void) { __atomic_store_n(&g_miss_lock, 0, __ATOMIC_RELEASE); }
+
+int vfs_known_missing(const char* guest)
+{
+    char full[1024];
+    if (!static_full(guest, full, sizeof full))
+        return 0;
+    uint64_t h = path_hash(full);
+    int found = 0;
+    miss_lock();
+    for (unsigned i = (unsigned)h & (MISS_SLOTS - 1);; i = (i + 1) & (MISS_SLOTS - 1))
+    {
+        if (!g_miss[i])
+            break;
+        if ((g_miss[i] & ~1ull) == h)
+        {
+            found = (g_miss[i] & 1) ? 2 : 1;
+            break;
+        }
+    }
+    miss_unlock();
+    return found;
+}
+
+void vfs_note_missing(const char* guest, int path_missing)
+{
+    char full[1024];
+    if (!static_full(guest, full, sizeof full))
+        return;
+    uint64_t h = path_hash(full);
+    miss_lock();
+    if (g_nmiss < MISS_SLOTS * 3 / 4) /* full: later misses go to the disk, as before */
+        for (unsigned i = (unsigned)h & (MISS_SLOTS - 1);; i = (i + 1) & (MISS_SLOTS - 1))
+        {
+            if ((g_miss[i] & ~1ull) == h)
+                break;
+            if (!g_miss[i])
+            {
+                g_miss[i] = h | (path_missing ? 1u : 0u), g_nmiss++;
+                break;
+            }
+        }
+    miss_unlock();
+}
+
+void vfs_changed(const char* guest)
+{
+    char full[1024];
+    if (!static_full(guest, full, sizeof full))
+        return;
+    miss_lock();
+    memset(g_miss, 0, sizeof g_miss);
+    g_nmiss = 0;
+    miss_unlock();
+}
