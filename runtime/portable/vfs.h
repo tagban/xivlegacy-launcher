@@ -22,6 +22,19 @@ int vfs_is_mount_ancestor(const char* guest);
 /* The host path for a guest path. 0 if it maps nowhere. */
 int vfs_host_path(const char* guest, char* host, size_t n);
 
+/* A folder whose files never change while the game runs (the install's game data). Files found
+ * missing under it are remembered, so the game's repeated checks for optional files it never
+ * shipped are answered from memory: no disk access and no log line. */
+void vfs_set_static(const char* guest_prefix);
+/* 1 if the guest path lies under the static folder. */
+int vfs_is_static(const char* guest);
+/* A file under the static folder already found missing: 1 (the file) or 2 (a folder on the way);
+ * 0 if not known missing. */
+int vfs_known_missing(const char* guest);
+/* Remembers a missing file under the static folder (ignored elsewhere); path_missing: a folder on
+ * the way was missing. */
+void vfs_note_missing(const char* guest, int path_missing);
+
 const char* vfs_cwd(void);
 /* Changes the guest's current directory (it must exist). */
 int vfs_set_cwd(const char* guest);

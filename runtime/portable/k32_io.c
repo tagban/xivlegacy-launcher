@@ -468,6 +468,16 @@ static void sh_GetFileAttributesA(Guest* g)
 {
     char host[1400];
     PlatStat st;
+    int known = ARG(0) ? vfs_known_missing(ARGS(0)) : 0;
+    if (known)
+    {
+        static uint32_t hits;
+        if (++hits == 1 || hits % 10000 == 0)
+            rt_log("[files] %u repeat checks for missing game files answered from memory (first: %s)\n", hits,
+                hits == 1 ? (const char*)GUEST_PTR(ARG(0)) : "-");
+        gt_set_error(win32_error(known == 2 ? PLAT_PATH_NOT_FOUND : PLAT_NOT_FOUND));
+        RET(0xFFFFFFFFu, 1);
+    }
     if (!host_of(ARG(0), host, sizeof host))
     {
         if (vfs_is_mount_ancestor(ARGS(0)))
@@ -477,6 +487,8 @@ static void sh_GetFileAttributesA(Guest* g)
     if (!plat_stat(host, &st))
     {
         fail_plat();
+        if (plat_error() == PLAT_NOT_FOUND || plat_error() == PLAT_PATH_NOT_FOUND)
+            vfs_note_missing(ARGS(0), plat_error() == PLAT_PATH_NOT_FOUND);
         RET(0xFFFFFFFFu, 1);
     }
     RET(attributes(&st), 1);

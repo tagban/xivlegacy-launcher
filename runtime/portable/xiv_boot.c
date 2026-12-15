@@ -89,6 +89,8 @@ int xiv_boot_prepare(int* argcp, char** argv)
 #endif
     gt_init();
     vfs_mount(GAME_DIR, argv[1]);
+    /* the game data never changes while the game runs: missing files are remembered */
+    vfs_set_static(GAME_DIR "\\client");
     /* XIVLEGACY_USER: the host folder behind C:\\users\\Player (default ./xiv-user) */
     const char* user = getenv("XIVLEGACY_USER") ? getenv("XIVLEGACY_USER") : "xiv-user";
     char d[1024];
