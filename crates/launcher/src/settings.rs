@@ -128,6 +128,11 @@ pub const SWITCHES: &[Switch] = &[
         choices: OFF_ON,
     },
     Switch {
+        name: "XIVLEGACY_STOCK_HOOKS",
+        help: "with XIVLEGACY_STOCK: Off leaves the original game's graphics alone (no frame timing), to tell a crash of the timing helper from one of the game",
+        choices: &[("On", None), ("Off", Some("0"))],
+    },
+    Switch {
         name: "XIVLEGACY_PACEPIPE",
         help: "with the main loop beside the guest lock, its next tick runs while the frame draws; Off waits for it",
         choices: &[("On", None), ("Off", Some("0"))],

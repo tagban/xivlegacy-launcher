@@ -196,7 +196,14 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
     std::fs::create_dir_all(&logs)?;
     let _ = std::fs::rename(logs.join("game.log"), logs.join("game.prev.log"));
     let _ = std::fs::write(logs.join("game.log"), b"");
-    // inherited by the game (CreateProcessW passes this process's environment)
+    // inherited by the game (CreateProcessW passes this process's environment): the Settings
+    // screen's switches too, which the helper reads (XIVLEGACY_STOCK_HOOKS)
+    for (k, v) in env {
+        match v {
+            Some(v) => unsafe { std::env::set_var(k, v) },
+            None => unsafe { std::env::remove_var(k) },
+        }
+    }
     unsafe { std::env::set_var("XIVLEGACY_LOGS", &logs) };
     let arg = crate::sqex::launch_arg(session_id, unsafe { GetTickCount() })?;
     let wide = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();

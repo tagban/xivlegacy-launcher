@@ -2,7 +2,12 @@
  * translation; the launcher's XIVLEGACY_STOCK switch) to write the same [perf] lines our own client
  * writes, so the two can be compared on one machine. It hooks d3d9!Direct3DCreate9 in the game's
  * import table, then IDirect3D9::CreateDevice, then the device's Present and draw calls. Nothing
- * else in the game is changed. The log is XIVLEGACY_LOGS\game.log. */
+ * else in the game is changed. The log is XIVLEGACY_LOGS\game.log.
+ *
+ * It also logs the first few exceptions (where they hit, as module+offset, and the module return
+ * addresses on the stack) so a crash of the original game says where it was, and the video memory
+ * the game is told it has. XIVLEGACY_STOCK_HOOKS=0 leaves the graphics calls alone: no frame
+ * timing, only the crash lines, to tell a crash of the helper from one of the game. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <cpuid.h>
@@ -31,6 +36,70 @@ typedef HRESULT(WINAPI* DrawIndexedPrimitiveFn)(void*, DWORD, INT, UINT, UINT, U
 typedef HRESULT(WINAPI* DrawPrimitiveUPFn)(void*, DWORD, UINT, const void*, UINT);
 typedef HRESULT(WINAPI* DrawIndexedPrimitiveUPFn)(void*, DWORD, UINT, UINT, UINT, const void*, DWORD, const void*, UINT);
 typedef void*(WINAPI* Create9Fn)(UINT);
+typedef UINT(WINAPI* TexMemFn)(void*);
+
+/* "ffxivgame.exe+0x1234" for an address inside a loaded module, else the bare address */
+static void where(uintptr_t a, char* out, size_t n)
+{
+    HMODULE m = NULL;
+    char path[MAX_PATH];
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCSTR)a, &m) && m && GetModuleFileNameA(m, path, sizeof path))
+    {
+        const char* b = strrchr(path, '\\');
+        snprintf(out, n, "%s+%#lx", b ? b + 1 : path, (unsigned long)(a - (uintptr_t)m));
+    }
+    else
+        snprintf(out, n, "%#lx", (unsigned long)a);
+}
+
+static volatile LONG g_exceptions;
+
+static LONG CALLBACK on_exception(EXCEPTION_POINTERS* ep)
+{
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+    /* only the kinds that kill a process; C++ throws, debugger notes and guard pages pass quietly */
+    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_INT_DIVIDE_BY_ZERO
+        && code != EXCEPTION_PRIV_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW && code != 0xC0000409)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (InterlockedIncrement(&g_exceptions) > 8)
+        return EXCEPTION_CONTINUE_SEARCH;
+    char at[300], stack[1400] = "";
+    where((uintptr_t)ep->ExceptionRecord->ExceptionAddress, at, sizeof at);
+    const char* kind = "";
+    char fault[64] = "";
+    if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2)
+    {
+        ULONG_PTR rw = ep->ExceptionRecord->ExceptionInformation[0];
+        kind = rw == 0 ? " reading" : rw == 1 ? " writing" : " running";
+        snprintf(fault, sizeof fault, " %#lx", (unsigned long)ep->ExceptionRecord->ExceptionInformation[1]);
+    }
+    /* return addresses into modules among the top 256 stack words */
+    const uintptr_t* sp = (const uintptr_t*)ep->ContextRecord->Esp;
+    size_t len = 0;
+    int found = 0;
+    for (int i = 0; i < 256 && found < 10; ++i)
+    {
+        MEMORY_BASIC_INFORMATION mi;
+        if (!VirtualQuery(&sp[i], &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+            break;
+        uintptr_t v = sp[i];
+        if (!VirtualQuery((void*)v, &mi, sizeof mi) || mi.State != MEM_COMMIT || mi.Type != MEM_IMAGE
+            || !(mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+            continue;
+        char w[300];
+        where(v, w, sizeof w);
+        len += (size_t)snprintf(stack + len, sizeof stack - len, " %s", w);
+        if (len >= sizeof stack - 1)
+            break;
+        found++;
+    }
+    say("[stock] exception %#lx at %s%s%s (eax %#lx ecx %#lx edx %#lx esi %#lx edi %#lx); stack:%s\n", (unsigned long)code, at,
+        kind, fault, (unsigned long)ep->ContextRecord->Eax, (unsigned long)ep->ContextRecord->Ecx,
+        (unsigned long)ep->ContextRecord->Edx, (unsigned long)ep->ContextRecord->Esi, (unsigned long)ep->ContextRecord->Edi,
+        stack);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 
 static Create9Fn real_create9;
 static CreateDeviceFn real_create_device;
@@ -39,6 +108,7 @@ static DrawPrimitiveFn real_dp;
 static DrawIndexedPrimitiveFn real_dip;
 static DrawPrimitiveUPFn real_dpup;
 static DrawIndexedPrimitiveUPFn real_dipup;
+static TexMemFn real_texmem;
 static volatile LONG g_draws;
 
 /* swaps vtable entry i for fn; the first time keeps the original */
@@ -111,6 +181,15 @@ static HRESULT WINAPI my_present(void* self, const RECT* a, const RECT* b, HWND 
     return real_present(self, a, b, w, d);
 }
 
+static UINT WINAPI my_texmem(void* s)
+{
+    UINT v = real_texmem(s);
+    static LONG told;
+    if (InterlockedIncrement(&told) <= 3)
+        say("[stock] the game asked for its video memory: %u MB (%#x bytes)\n", v >> 20, v);
+    return v;
+}
+
 static HRESULT WINAPI my_dp(void* s, DWORD t, UINT a, UINT b)
 {
     InterlockedIncrement(&g_draws);
@@ -138,6 +217,7 @@ static HRESULT WINAPI my_create_device(void* self, UINT ad, DWORD type, HWND w, 
     if (SUCCEEDED(hr) && dev && *dev)
     {
         void** vt = *(void***)*dev;
+        patch_vt(vt, 4, (void*)my_texmem, (void**)&real_texmem);
         patch_vt(vt, 17, (void*)my_present, (void**)&real_present);
         patch_vt(vt, 81, (void*)my_dp, (void**)&real_dp);
         patch_vt(vt, 82, (void*)my_dip, (void**)&real_dip);
@@ -201,6 +281,11 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         g_log = fopen(path, "a");
     }
     say("[stock] helper loaded into the original ffxivgame.exe\n");
-    say(hook_import() ? "[stock] Direct3DCreate9 hooked\n" : "[stock] no Direct3DCreate9 import found: no frame timing\n");
+    AddVectoredExceptionHandler(1, on_exception);
+    const char* hooks = getenv("XIVLEGACY_STOCK_HOOKS");
+    if (hooks && strcmp(hooks, "0") == 0)
+        say("[stock] XIVLEGACY_STOCK_HOOKS=0: graphics calls left alone, no frame timing; crashes are still logged\n");
+    else
+        say(hook_import() ? "[stock] Direct3DCreate9 hooked\n" : "[stock] no Direct3DCreate9 import found: no frame timing\n");
     return TRUE;
 }
