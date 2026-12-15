@@ -120,6 +120,10 @@ static uint32_t g_callbacks[MAX_CALLBACKS];
 static volatile uint32_t g_running, g_thread_started;
 static uint32_t g_starved; /* voice passes cut short by an empty queue (render_source) */
 static SDL_AudioStream* g_stream;
+/* What sound is doing, for bug reports' client.txt: the device played on, or why there is none. */
+static char g_audio_state[192] = "not started";
+
+const char* xaudio2_state(void) { return g_audio_state; }
 
 static Voice* voice(uint32_t p)
 {
@@ -598,6 +602,46 @@ static int xaudio2_muted(void)
     return g_xaudio2_mute || (e && *e && strcmp(e, "0") != 0);
 }
 
+/* Opens the default playback device. Without one (none plugged in yet, a driver that refused)
+ * the engine runs on the clock and tries again every 5 s; the first failure and the device it
+ * finally gets are logged, with SDL's reason. */
+static int open_device(int first)
+{
+    if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO))
+    {
+        snprintf(g_audio_state, sizeof g_audio_state, "none: audio start failed: %s", SDL_GetError());
+        if (first)
+            rt_log("[xaudio2] no audio device: %s (trying again every 5 s)\n", g_audio_state + 6);
+        return 0;
+    }
+    SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, OUT_RATE };
+    SDL_AudioStream* s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+    if (!s)
+    {
+        snprintf(g_audio_state, sizeof g_audio_state, "none: %s (driver %s)", SDL_GetError(),
+            SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
+        if (first)
+            rt_log("[xaudio2] no audio device: %s (trying again every 5 s)\n", g_audio_state + 6);
+        return 0;
+    }
+    /* XIVLEGACY_VOLUME=0-100: the whole game's loudness (the launcher's Settings) */
+    int pct = 100;
+    const char* v = getenv("XIVLEGACY_VOLUME");
+    if (v && *v)
+    {
+        pct = atoi(v);
+        pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+        SDL_SetAudioStreamGain(s, (float)pct / 100.0f);
+    }
+    const char* name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(s));
+    snprintf(g_audio_state, sizeof g_audio_state, "%s (driver %s), volume %d%%", name ? name : "default device",
+        SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?", pct);
+    rt_log("[xaudio2] playing on %s%s\n", g_audio_state, first ? "" : " (found after start)");
+    SDL_ResumeAudioStreamDevice(s);
+    g_stream = s;
+    return 1;
+}
+
 static void engine_thread(void* arg)
 {
     (void)arg;
@@ -607,26 +651,13 @@ static void engine_thread(void* arg)
     /* The device pulls in 10 ms steps rather than its own default (larger on some Windows drivers,
      * where it emptied the queue between our batches). */
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "480");
-    if (!xaudio2_muted() && SDL_InitSubSystem(SDL_INIT_AUDIO))
+    if (xaudio2_muted())
     {
-        SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, OUT_RATE };
-        g_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
-        if (g_stream)
-        {
-            /* XIVLEGACY_VOLUME=0-100: the whole game's loudness (the launcher's Settings) */
-            const char* v = getenv("XIVLEGACY_VOLUME");
-            if (v && *v)
-            {
-                int pct = atoi(v);
-                pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
-                SDL_SetAudioStreamGain(g_stream, (float)pct / 100.0f);
-                rt_log("[xaudio2] volume %d%%\n", pct);
-            }
-            SDL_ResumeAudioStreamDevice(g_stream);
-        }
+        snprintf(g_audio_state, sizeof g_audio_state, "off (muted)");
+        rt_log("[xaudio2] no audio device (muted): the engine runs silent, on the clock\n");
     }
-    if (!g_stream)
-        rt_log("[xaudio2] no audio device%s: the engine runs silent, on the clock\n", xaudio2_muted() ? " (muted)" : "");
+    else
+        open_device(1);
     static float out[2 * QUANTUM];
     uint64_t next = rt_monotonic_ns();
     const int pass_bytes = (int)sizeof out;
@@ -659,6 +690,9 @@ static void engine_thread(void* arg)
             if (now < next)
                 plat_sleep_ms((uint32_t)((next - now) / 1000000u) + 1);
             next += 10000000u;
+            static uint32_t idle;
+            if (!xaudio2_muted() && ++idle % 500 == 0)
+                open_device(0); /* every 5 s: a device plugged in or freed since */
         }
         if (urgent)
             gt_lock_urgent();
