@@ -18,9 +18,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "stock.h"
 #include "stock_patches.h" /* STOCK_PATCHES: { va, length, bytes } */
 
-void stock_say(const char* fmt, ...);
+void stock_files_start(void);    /* stock_files.c */
+void stock_features_start(void); /* stock_features.c */
 
 /* ---- reading game memory safely ---------------------------------------------------------------- */
 
@@ -50,6 +52,7 @@ static int page_ok(uint32_t a)
 }
 
 static int readable(uint32_t a) { return a >= 0x10000u && a < 0xFFFF0000u && page_ok(a) && page_ok(a + 3); }
+int stock_readable(uint32_t a) { return readable(a); }
 static uint32_t rd32(uint32_t a) { return *(volatile uint32_t*)(uintptr_t)a; }
 static int in_text(uint32_t a) { return a >= g_text_lo && a < g_text_hi; }
 static int in_rdata(uint32_t a) { return a >= g_rdata_lo && a < g_rdata_hi && g_rdata_hi - a >= 4; }
@@ -99,16 +102,6 @@ static int sections(void)
 
 /* ---- detours ------------------------------------------------------------------------------------ */
 
-/* the registers as the stub's pushfd + pushad leave them */
-typedef struct
-{
-    uint32_t edi, esi, ebp, esp_, ebx, edx, ecx, eax, eflags;
-} Regs;
-
-/* the game's esp at the hook point: pushad saved it after pushfd's 4 bytes */
-static uint32_t game_esp(const Regs* r) { return r->esp_ + 4; }
-
-typedef void (*Guard)(Regs*);
 
 static int write_code(uint32_t at, const void* bytes, size_t n)
 {
@@ -126,7 +119,7 @@ static int write_code(uint32_t at, const void* bytes, size_t n)
  * the stub goes on. With `call_to`, the n bytes are instead one `call rel32` to it, made by the stub
  * BEFORE the guard (a guard on what the call returned). No other code may jump into at+1 .. at+n-1:
  * those bytes become int3s (tools: grep the exe's disassembly for branches into the range). */
-static int detour_ex(const char* name, uint32_t at, const uint8_t* expect, size_t n, uint32_t back, Guard guard, uint32_t call_to)
+int stock_detour_ex(const char* name, uint32_t at, const uint8_t* expect, size_t n, uint32_t back, Guard guard, uint32_t call_to)
 {
     if (memcmp((void*)(uintptr_t)at, expect, n) != 0)
     {
@@ -178,7 +171,7 @@ static int detour_ex(const char* name, uint32_t at, const uint8_t* expect, size_
 
 static int detour(const char* name, uint32_t at, const uint8_t* expect, size_t n, uint32_t back, Guard guard)
 {
-    return detour_ex(name, at, expect, n, back, guard, 0);
+    return stock_detour_ex(name, at, expect, n, back, guard, 0);
 }
 
 /* ---- the guards (see xiv_crashlog.c for each crash) --------------------------------------------- */
@@ -266,11 +259,13 @@ void stock_fixes_apply(void)
 
     /* call 0x7D2A50 (the id map's find) */
     static const uint8_t LOOKUP[] = { 0xE8, 0xFB, 0x1C, 0x1C, 0x00 };
-    detour_ex("actor id lookup check", 0x610D50, LOOKUP, sizeof LOOKUP, 0x610D55, guard_actor_lookup, 0x7D2A50);
+    stock_detour_ex("actor id lookup check", 0x610D50, LOOKUP, sizeof LOOKUP, 0x610D55, guard_actor_lookup, 0x7D2A50);
     /* mov al, [esi + 0xa]; cmp al, 0x80 */
     static const uint8_t TEXTURE[] = { 0x8A, 0x46, 0x0A, 0x3C, 0x80 };
     detour("texture bind check", 0xC1D4A8, TEXTURE, sizeof TEXTURE, 0xC1D4AD, guard_texture_bind);
     /* mov eax, [ecx + 0x80c] */
     static const uint8_t POOL[] = { 0x8B, 0x81, 0x0C, 0x08, 0x00, 0x00 };
     detour("block pool growth", 0x77A880, POOL, sizeof POOL, 0x77A886, guard_block_pool);
+    stock_files_start();
+    stock_features_start();
 }

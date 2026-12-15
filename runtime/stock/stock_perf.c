@@ -17,6 +17,7 @@
 #include <cpuid.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <io.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -46,6 +47,8 @@ void stock_say(const char* fmt, ...)
 
 void stock_fixes_apply(void);                         /* stock_fixes.c */
 void stock_report_start(void);                        /* stock_report.c */
+void stock_files_start(void);                         /* stock_files.c */
+void stock_features_frame(void);                      /* stock_features.c */
 void stock_report_frame(void* swap_chain, void* device); /* stock_report.c */
 
 typedef HRESULT(WINAPI* CreateDeviceFn)(void*, UINT, DWORD, HWND, DWORD, void*, void**);
@@ -202,6 +205,7 @@ static void log_machine(void)
 /* one shown frame: from the device's Present or a swap chain's (the game uses the latter) */
 static void frame_tick(const char* via)
 {
+    stock_features_frame(); /* a knockback slide in progress */
     static LARGE_INTEGER freq, start, prev;
     static double worst;
     static unsigned frames, slow;
@@ -344,15 +348,15 @@ static void* WINAPI my_create9(UINT v)
     return d3d;
 }
 
-/* the game's import of d3d9!Direct3DCreate9 points at ours */
-static int hook_import(void)
+/* the game's import of dll!name points at fn (the old target into *orig, if orig); 1 when found */
+int stock_hook_import(const char* dll, const char* name, void* fn, void** orig)
 {
     uint8_t* base = (uint8_t*)GetModuleHandleW(NULL);
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
     IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
     for (IMAGE_IMPORT_DESCRIPTOR* imp = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); imp->Name; ++imp)
     {
-        if (_stricmp((const char*)(base + imp->Name), "d3d9.dll") != 0)
+        if (_stricmp((const char*)(base + imp->Name), dll) != 0)
             continue;
         IMAGE_THUNK_DATA* names = (IMAGE_THUNK_DATA*)(base + (imp->OriginalFirstThunk ? imp->OriginalFirstThunk : imp->FirstThunk));
         IMAGE_THUNK_DATA* slots = (IMAGE_THUNK_DATA*)(base + imp->FirstThunk);
@@ -361,17 +365,51 @@ static int hook_import(void)
             if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal))
                 continue;
             IMAGE_IMPORT_BY_NAME* n = (IMAGE_IMPORT_BY_NAME*)(base + names->u1.AddressOfData);
-            if (strcmp((const char*)n->Name, "Direct3DCreate9") != 0)
+            if (strcmp((const char*)n->Name, name) != 0)
                 continue;
             DWORD old;
             VirtualProtect(&slots->u1.Function, sizeof(void*), PAGE_READWRITE, &old);
-            real_create9 = (Create9Fn)slots->u1.Function;
-            slots->u1.Function = (uintptr_t)my_create9;
+            if (orig)
+                *orig = (void*)slots->u1.Function;
+            slots->u1.Function = (uintptr_t)fn;
             VirtualProtect(&slots->u1.Function, sizeof(void*), old, &old);
             return 1;
         }
     }
     return 0;
+}
+
+/* the same by ordinal (the game imports WS2_32 by ordinal: recv 16, closesocket 3) */
+int stock_hook_ordinal(const char* dll, unsigned ordinal, void* fn, void** orig)
+{
+    uint8_t* base = (uint8_t*)GetModuleHandleW(NULL);
+    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    for (IMAGE_IMPORT_DESCRIPTOR* imp = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); imp->Name; ++imp)
+    {
+        if (_stricmp((const char*)(base + imp->Name), dll) != 0)
+            continue;
+        IMAGE_THUNK_DATA* names = (IMAGE_THUNK_DATA*)(base + (imp->OriginalFirstThunk ? imp->OriginalFirstThunk : imp->FirstThunk));
+        IMAGE_THUNK_DATA* slots = (IMAGE_THUNK_DATA*)(base + imp->FirstThunk);
+        for (; names->u1.AddressOfData; ++names, ++slots)
+        {
+            if (!IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal) || IMAGE_ORDINAL(names->u1.Ordinal) != ordinal)
+                continue;
+            DWORD old;
+            VirtualProtect(&slots->u1.Function, sizeof(void*), PAGE_READWRITE, &old);
+            if (orig)
+                *orig = (void*)slots->u1.Function;
+            slots->u1.Function = (uintptr_t)fn;
+            VirtualProtect(&slots->u1.Function, sizeof(void*), old, &old);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int hook_import(void)
+{
+    return stock_hook_import("d3d9.dll", "Direct3DCreate9", (void*)my_create9, (void**)&real_create9);
 }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
@@ -385,6 +423,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
     {
         snprintf(path, sizeof path, "%s\\game.log", logs);
         g_log = fopen(path, "a");
+        if (g_log)
+            _dup2(_fileno(g_log), 2); /* the modules that write to stderr (the monster camera) */
     }
     say("[stock] helper loaded into the original ffxivgame.exe\n");
     AddVectoredExceptionHandler(1, on_exception);

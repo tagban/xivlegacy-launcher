@@ -272,9 +272,15 @@ def host(args):
         shutil.copy(os.path.join(WIN_WGPU, 'lib', 'wgpu_native.dll'), os.path.join(ROOT, 'build', 'win', 'wgpu_native.dll'))
         # the original exe's speed-test helper (runtime/stock): 32-bit, as the game is
         write_stock_patches('build/win/stock_patches.h')
-        run(['zig', 'cc', '-target', 'x86-windows-gnu', '-O2', '-shared', '-Ibuild/win', '-o', 'build/win/xivlegacy-stock.dll',
+        # with our client's game-data modules and its Windows platform layer, compiled unchanged
+        run(['zig', 'cc', '-target', 'x86-windows-gnu', '-O2', '-shared', '-Ibuild/win', '-iquote', 'runtime', '-iquote', 'runtime/portable',
+             '-o', 'build/win/xivlegacy-stock.dll',
              'runtime/stock/stock_perf.c', 'runtime/stock/stock_fixes.c', 'runtime/stock/stock_report.c',
-             '-lws2_32', '-lole32', '-luuid'])
+             'runtime/stock/stock_files.c', 'runtime/stock/stock_features.c', 'runtime/portable/plat_win.c',
+             'runtime/portable/xiv_knockback.c', 'runtime/portable/xiv_knockback_game.c', 'runtime/portable/xiv_monster_cam.c', 'runtime/portable/xiv_ctimer.c',
+             'runtime/portable/xiv_journalmap.c', 'runtime/portable/xiv_logtabs.c', 'runtime/portable/xiv_monster_moves.c',
+             'runtime/portable/xiv_monster_points.c', 'runtime/portable/xiv_notice.c', 'runtime/portable/xiv_partynpc.c',
+             '-lws2_32', '-lole32', '-luuid', '-lshell32', '-lsynchronization'])
         run(['zig', 'cc', '-target', 'x86-windows-gnu', '-O2', '-o', 'build/win/xivlegacy-inject32.exe',
              'runtime/stock/stock_inject.c', '-lshell32'])
         print('built build/win/xivlegacy-host.exe (with SDL3.dll, wgpu_native.dll and the stock helper beside it)')
