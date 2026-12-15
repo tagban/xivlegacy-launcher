@@ -19,10 +19,11 @@
 /* '\n' becomes the game's line break; the box keeps its Yes and No, so it ends with the question */
 static const char NOTICE[] =
     "What you're about to experience was one of Square Enix's biggest\n"
-    "blunders, but they learned a lot from it.\n"
+    "blunders, but they learned a lot from it. Afterwards, please play\n"
+    "the retail FINAL FANTASY XIV. Eorzea is waiting.\n"
     "\n"
-    "After you experience this story, please go play the retail\n"
-    "FINAL FANTASY XIV. Eorzea is waiting.\n"
+    "Found a bug? Click in the chat line first, then press Ctrl+F12\n"
+    "(Alt+F12 on some PCs), type !bug and what happened, press Enter.\n"
     "\n"
     "Do you wish to continue?";
 

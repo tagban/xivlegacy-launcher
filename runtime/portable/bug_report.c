@@ -280,7 +280,7 @@ int bug_report_event(const SDL_Event* e)
     {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
-        if (e->key.scancode != SDL_SCANCODE_F12 || !(e->key.mod & SDL_KMOD_CTRL))
+        if (e->key.scancode != SDL_SCANCODE_F12 || !(e->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) /* Alt+F12 too */
             return 0;
         if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat)
             start("Ctrl+F12");

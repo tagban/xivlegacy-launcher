@@ -550,7 +550,9 @@ static DWORD WINAPI key_thread(void* arg)
     for (;;)
     {
         Sleep(50);
-        int down = game_window() && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_F12) & 0x8000);
+        /* Alt+F12 too: on some PCs only that one reaches us */
+        int down = game_window() && ((GetAsyncKeyState(VK_CONTROL) & 0x8000) || (GetAsyncKeyState(VK_MENU) & 0x8000))
+                   && (GetAsyncKeyState(VK_F12) & 0x8000);
         if (down && !was_down)
             report("Ctrl+F12");
         was_down = down;
