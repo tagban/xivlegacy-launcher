@@ -437,32 +437,52 @@ static int pads(int* l3r3)
     return n;
 }
 
-static void key(WORD vk, WORD scan, DWORD flags)
+static UINT key(WORD vk, WORD scan, DWORD flags)
 {
     INPUT in = { 0 };
     in.type = INPUT_KEYBOARD;
     in.ki.wVk = vk, in.ki.wScan = scan, in.ki.dwFlags = flags;
-    SendInput(1, &in, sizeof in);
+    return SendInput(1, &in, sizeof in);
 }
 
-/* Space opens the chat line (by scan code, as DirectInput reads it), then "!bug " is typed as text */
+static int modifiers_down(void)
+{
+    static const int vk[] = { VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN };
+    for (unsigned i = 0; i < sizeof vk / sizeof vk[0]; ++i)
+        if (GetAsyncKeyState(vk[i]) & 0x8000)
+            return 1;
+    return 0;
+}
+
+/* Space opens the chat line, then "!bug " is typed as text. Not while Ctrl (from Ctrl+F12), Alt or
+ * Shift is still held: the game reads Ctrl+Space and the like as other commands. Space goes with its
+ * key code and scan code both, for the window's messages and for DirectInput. */
 static void open_chat(void)
 {
+    for (int i = 0; i < 60 && modifiers_down(); ++i)
+        Sleep(50);
     if (!game_window())
+    {
+        stock_say("[bug] the game isn't the window in front: the chat line not opened\n");
         return;
-    key(0, 0x39, KEYEVENTF_SCANCODE);
-    Sleep(60);
-    key(0, 0x39, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP);
-    Sleep(200);
+    }
+    if (modifiers_down())
+        stock_say("[bug] Ctrl, Alt or Shift still held: the chat line may not open\n");
+    UINT sent = key(VK_SPACE, 0x39, 0);
+    Sleep(80);
+    sent += key(VK_SPACE, 0x39, KEYEVENTF_KEYUP);
+    Sleep(250);
     char line[96];
     const char* tag = getenv("XIVLEGACY_BUG_TAG");
     snprintf(line, sizeof line, "!bug %s%s", tag && *tag ? tag : "", tag && *tag ? " " : "");
     for (const char* p = line; *p; ++p)
     {
-        key(0, (WORD)(unsigned char)*p, KEYEVENTF_UNICODE);
-        key(0, (WORD)(unsigned char)*p, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
+        sent += key(0, (WORD)(unsigned char)*p, KEYEVENTF_UNICODE);
+        sent += key(0, (WORD)(unsigned char)*p, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
         Sleep(30);
     }
+    stock_say("[bug] chat line: Space and \"%s\" typed (%u of %u keystrokes taken by Windows)\n", line, sent,
+              2u + 2u * (unsigned)strlen(line));
 }
 
 static void report(const char* why)
