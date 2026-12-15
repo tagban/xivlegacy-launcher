@@ -33,6 +33,19 @@ static void say(const char* fmt, ...)
     fflush(g_log);
 }
 
+void stock_say(const char* fmt, ...)
+{
+    if (!g_log)
+        return;
+    va_list a;
+    va_start(a, fmt);
+    vfprintf(g_log, fmt, a);
+    va_end(a);
+    fflush(g_log);
+}
+
+void stock_fixes_apply(void); /* stock_fixes.c */
+
 typedef HRESULT(WINAPI* CreateDeviceFn)(void*, UINT, DWORD, HWND, DWORD, void*, void**);
 typedef HRESULT(WINAPI* PresentFn)(void*, const RECT*, const RECT*, HWND, const void*);
 typedef HRESULT(WINAPI* DrawPrimitiveFn)(void*, DWORD, UINT, UINT);
@@ -368,6 +381,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
     }
     say("[stock] helper loaded into the original ffxivgame.exe\n");
     AddVectoredExceptionHandler(1, on_exception);
+    stock_fixes_apply();
     const char* hooks = getenv("XIVLEGACY_STOCK_HOOKS");
     if (hooks && strcmp(hooks, "0") == 0)
     {

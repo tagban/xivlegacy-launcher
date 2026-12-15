@@ -133,6 +133,11 @@ pub const SWITCHES: &[Switch] = &[
         choices: &[("On", None), ("Off", Some("0"))],
     },
     Switch {
+        name: "XIVLEGACY_STOCK_FIXES",
+        help: "with XIVLEGACY_STOCK: Off runs the original game exactly as it shipped, without our fixes for its own crashes",
+        choices: &[("On", None), ("Off", Some("0"))],
+    },
+    Switch {
         name: "XIVLEGACY_PACEPIPE",
         help: "with the main loop beside the guest lock, its next tick runs while the frame draws; Off waits for it",
         choices: &[("On", None), ("Off", Some("0"))],
