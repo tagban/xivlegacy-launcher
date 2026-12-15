@@ -47,6 +47,11 @@ pub fn uses_module() -> bool {
     cfg!(target_os = "macos") || (cfg!(windows) && std::env::var_os("XIVLEGACY_STOCK").is_none())
 }
 
+/// uses_module, with the Settings screen's XIVLEGACY_STOCK switch (Windows speed test) as well.
+pub fn uses_module_with(stock_switch: bool) -> bool {
+    uses_module() && !(cfg!(windows) && stock_switch)
+}
+
 /// The host program: in the app bundle's Helpers on macOS, beside XIVLegacy.exe on Windows.
 fn host_program() -> Result<std::path::PathBuf> {
     let exe = std::env::current_exe()?;
@@ -186,6 +191,13 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
 
     let slot = host_slot(host)?;
     let exe = game_dir.join("ffxivgame.exe");
+    // the speed-test helper's log (runtime/stock): game.log, the last one kept as game.prev.log
+    let logs = crate::config::dir().join("logs");
+    std::fs::create_dir_all(&logs)?;
+    let _ = std::fs::rename(logs.join("game.log"), logs.join("game.prev.log"));
+    let _ = std::fs::write(logs.join("game.log"), b"");
+    // inherited by the game (CreateProcessW passes this process's environment)
+    unsafe { std::env::set_var("XIVLEGACY_LOGS", &logs) };
     let arg = crate::sqex::launch_arg(session_id, unsafe { GetTickCount() })?;
     let wide = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
     let mut cmd = wide(format!("\"{}\" {arg}", exe.display()).as_ref());
@@ -256,6 +268,7 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
             }
             unsafe { SetProcessAffinityMask(pi.hProcess, keep) };
         }
+        inject_stock_helper(pi.dwProcessId);
         Ok(())
     })()
     .context("preparing the game");
@@ -272,7 +285,7 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
         unsafe { CloseHandle(pi.hProcess) };
         return Err(e);
     }
-    crate::config::log(&format!("game started (pid {}) for {host}", pi.dwProcessId));
+    crate::config::log(&format!("game started (pid {}) for {host}: the original ffxivgame.exe, no translation", pi.dwProcessId));
     // A game that closes within its first half minute failed to start: say how.
     let early = unsafe { WaitForSingleObject(pi.hProcess, EARLY_EXIT_MS) } == WAIT_OBJECT_0;
     let mut code = 0u32;
@@ -289,6 +302,30 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
 
 #[cfg(windows)]
 const EARLY_EXIT_MS: u32 = 30_000;
+
+/// Loads the speed-test helper (runtime/stock: frame timing into game.log) into the original game,
+/// still suspended, with the 32-bit injector beside the host. A failure is logged and the game
+/// runs without it.
+#[cfg(windows)]
+fn inject_stock_helper(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    let Ok(host) = host_program() else {
+        crate::config::log("stock helper: no host folder, the game runs without frame timing");
+        return;
+    };
+    let dir = host.parent().map(Path::to_path_buf).unwrap_or_default();
+    let (inject, dll) = (dir.join("xivlegacy-inject32.exe"), dir.join("xivlegacy-stock.dll"));
+    if !inject.is_file() || !dll.is_file() {
+        crate::config::log("stock helper: not in this build, the game runs without frame timing");
+        return;
+    }
+    let out = std::process::Command::new(&inject).arg(pid.to_string()).arg(&dll).creation_flags(0x0800_0000).output();
+    match out {
+        Ok(o) if o.status.success() => crate::config::log("stock helper loaded (frame timing in game.log)"),
+        Ok(o) => crate::config::log(&format!("stock helper failed: {}", String::from_utf8_lossy(&o.stderr).trim())),
+        Err(e) => crate::config::log(&format!("stock helper failed to run: {e}")),
+    }
+}
 
 
 /// What a Windows exit code from a game that closed at start-up means.

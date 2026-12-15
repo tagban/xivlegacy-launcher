@@ -123,6 +123,11 @@ pub const SWITCHES: &[Switch] = &[
         choices: &[("Default", None), ("On", Some("1")), ("Off", Some("0"))],
     },
     Switch {
+        name: "XIVLEGACY_STOCK",
+        help: "Windows speed test: run Square Enix's original ffxivgame.exe with no translation and none of XIVLegacy's fixes or features; its frame rate goes to game.log",
+        choices: OFF_ON,
+    },
+    Switch {
         name: "XIVLEGACY_PACEPIPE",
         help: "with the main loop beside the guest lock, its next tick runs while the frame draws; Off waits for it",
         choices: &[("On", None), ("Off", Some("0"))],

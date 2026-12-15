@@ -256,7 +256,12 @@ def host(args):
         import shutil
         shutil.copy(os.path.join(WIN_SDL, 'bin', 'SDL3.dll'), os.path.join(ROOT, 'build', 'win', 'SDL3.dll'))
         shutil.copy(os.path.join(WIN_WGPU, 'lib', 'wgpu_native.dll'), os.path.join(ROOT, 'build', 'win', 'wgpu_native.dll'))
-        print('built build/win/xivlegacy-host.exe (with SDL3.dll and wgpu_native.dll beside it)')
+        # the original exe's speed-test helper (runtime/stock): 32-bit, as the game is
+        run(['zig', 'cc', '-target', 'x86-windows-gnu', '-O2', '-shared', '-o', 'build/win/xivlegacy-stock.dll',
+             'runtime/stock/stock_perf.c'])
+        run(['zig', 'cc', '-target', 'x86-windows-gnu', '-O2', '-o', 'build/win/xivlegacy-inject32.exe',
+             'runtime/stock/stock_inject.c', '-lshell32'])
+        print('built build/win/xivlegacy-host.exe (with SDL3.dll, wgpu_native.dll and the stock helper beside it)')
         return
     objdir, flags = runtime_objdir('host'), ['-O1', '-Wall', '-DXIVLEGACY_SPLIT'] + RUNTIME_FLAGS
     flags_changed(objdir, flags)

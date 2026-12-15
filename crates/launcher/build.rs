@@ -4,7 +4,8 @@ use std::io::Write;
 /// The Windows host, its SDL3 and wgpu-native, built by `tools/build.py host --windows`, go inside
 /// XIVLegacy.exe when XIVLEGACY_WIN_HOST_DIR names their folder (release builds), so players still
 /// get one file. Without it the launcher looks for the host beside itself.
-const WIN_HOST_FILES: [&str; 3] = ["xivlegacy-host.exe", "SDL3.dll", "wgpu_native.dll"];
+const WIN_HOST_FILES: [&str; 5] =
+    ["xivlegacy-host.exe", "SDL3.dll", "wgpu_native.dll", "xivlegacy-stock.dll", "xivlegacy-inject32.exe"];
 
 fn embed_windows_host() {
     println!("cargo:rerun-if-env-changed=XIVLEGACY_WIN_HOST_DIR");
