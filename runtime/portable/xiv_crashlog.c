@@ -74,12 +74,14 @@ typedef struct
 static FreeRec g_frees[FREES];
 static uint32_t g_free_n; /* total recorded; the ring holds the last FREES */
 
-/* Blocks freed and not handed out again since, by address (a lossy cache: a colliding free
- * replaces the older one). A pointer found here is dangling. */
+/* Blocks freed, by address (a lossy cache: a colliding free replaces the older one). One not
+ * handed out again since is dangling (dead_find); dead_last also finds one handed out again, to
+ * name who freed memory that a stale pointer still reaches (launcher #76). */
 #define DEAD_BITS 18
+#define DEAD_RETS 4
 typedef struct
 {
-    uint32_t p, ms, ret[2];
+    uint32_t p, ms, reused, ret[DEAD_RETS];
 } Dead;
 static Dead g_dead[1u << DEAD_BITS];
 static Dead* dead_slot(uint32_t p) { return &g_dead[(p >> 3 ^ p >> 21) & ((1u << DEAD_BITS) - 1)]; }
@@ -87,13 +89,22 @@ static Dead* dead_slot(uint32_t p) { return &g_dead[(p >> 3 ^ p >> 21) & ((1u <<
 static void dead_note(uint32_t p, uint32_t esp)
 {
     Dead* d = dead_slot(p);
-    d->p = p, d->ms = (uint32_t)plat_wall_ms(), d->ret[0] = d->ret[1] = 0;
-    for (uint32_t i = 0, k = 0; i < 64 && k < 2 && stack_word(esp, esp + 4 * i); ++i)
+    d->p = p, d->ms = (uint32_t)plat_wall_ms(), d->reused = 0;
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < 64 && k < DEAD_RETS && stack_word(esp, esp + 4 * i); ++i)
         if (is_return(rd32(esp + 4 * i)))
             d->ret[k++] = rd32(esp + 4 * i);
+    for (; k < DEAD_RETS; ++k)
+        d->ret[k] = 0;
 }
 
 static const Dead* dead_find(uint32_t p)
+{
+    const Dead* d = dead_slot(p);
+    return p && d->p == p && !d->reused ? d : NULL;
+}
+
+static const Dead* dead_last(uint32_t p)
 {
     const Dead* d = dead_slot(p);
     return p && d->p == p ? d : NULL;
@@ -106,7 +117,7 @@ void xcl_note_got(uint32_t p)
     Dead* d = dead_slot(p);
     ++g_got_n;
     if (p && d->p == p)
-        d->p = 0;
+        d->reused = 1;
 }
 
 void xcl_note_free(uint32_t p, uint32_t size, uint32_t esp)
@@ -1147,6 +1158,35 @@ static void explain(int fd, const char* what, uint32_t a, uint32_t now)
     }
 }
 
+/* Where guest address a sits in the guest heap, and the nearest recorded free at or below it, up to
+ * 64 KB down (within its block when the block is known): the block's own free, or the start of one
+ * the game's allocator carved from it (its frees are recorded by start only). Launcher #76: the
+ * handle and texture a VFX material still draws were not objects, and not the start of any free the
+ * ring kept; they sat inside one block a few KB across. */
+static void explain_block(int fd, const char* what, uint32_t a, uint32_t now)
+{
+    if (a < 0x10000u)
+        return;
+    uint32_t bp = 0, bs = 0;
+    int st = gheap_block_of(a, &bp, &bs);
+    if (st >= 0)
+        out(fd, "  %s %08x is %u bytes into a %u-byte heap block at %08x (%s)\n", what, a, a - bp, bs, bp,
+            st ? "live" : "freed");
+    uint32_t lo = st >= 0 && a - bp <= 0x10000u ? bp : a - 0x10000u;
+    for (uint32_t q = a & ~3u; q >= lo && q >= 0x10000u; q -= 4)
+    {
+        const Dead* d = dead_last(q);
+        if (!d)
+            continue;
+        out(fd, "  %s: the nearest free at or below it is %08x (%u bytes below), %.1f s before, from", what, q, a - q,
+            (double)(uint32_t)(now - d->ms) / 1000.0);
+        for (int i = 0; i < DEAD_RETS && d->ret[i]; ++i)
+            out(fd, " %08x", d->ret[i]);
+        out(fd, "%s\n", d->reused ? " (handed out again since)" : "");
+        return;
+    }
+}
+
 /* 0xC1D460 binds one texture of a material for a draw. The Dw renderer draws a mesh through 0xC13770
  * -> 0xC13140 -> 0xC0F7F0, which calls 0xC1D460 once per sampler of the draw's material (draw +0x24;
  * 12-byte entries at its +0x98, count at its +0x47). The texture is +0x14 of a handle: the sampler's
@@ -1197,6 +1237,8 @@ void xcl_texture_bind(Guest* g)
     explain(2, "handle", h, now);
     explain(2, "draw", draw, now);
     explain(2, "texture", t, now);
+    explain_block(2, "handle", h, now);
+    explain_block(2, "texture", t, now);
 }
 
 /* 0x77A880 takes a block from a fixed pool of four 512-byte blocks (class vtable 0xFE0064, made once at
