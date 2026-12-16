@@ -387,7 +387,12 @@ int xiv_ctimer_redirect(const char* guest_path, const char* host_path, char* out
             memcpy(o + 8, &payload, 4);
             for (size_t i = 0; i < pn; ++i)
                 o[SCRIPT_HEADER + i] = patched[i] ^ KEY;
+            /* TMPDIR on a Mac or Linux; Windows has TEMP (or TMP) and no /tmp */
             const char* tmp = getenv("TMPDIR");
+            if (!tmp || !*tmp)
+                tmp = getenv("TEMP");
+            if (!tmp || !*tmp)
+                tmp = getenv("TMP");
             char dir[1024];
             snprintf(dir, sizeof dir, "%s/xivlegacy-scripts", tmp && *tmp ? tmp : "/tmp");
             plat_mkdir(dir);
