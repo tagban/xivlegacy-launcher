@@ -150,5 +150,13 @@ void stock_features_start(void)
         stock_say("[stock] knockback slides off: the game's recv and closesocket imports weren't found\n");
     /* 0x6163A6: pop esi; ret, then int3 padding (only 0x616398 jumps here, to its start) */
     static const uint8_t FOLLOW_END[] = { 0x5E, 0xC3, 0xCC, 0xCC, 0xCC };
+    /* the module scales the game's camera distances (default, max, min at 0xFB70B8-0xFB70C3), which
+     * sit in .rdata: read-only in the original exe, writable in our client's guest memory */
+    DWORD old;
+    if (!VirtualProtect((void*)0xFB70B8, 12, PAGE_READWRITE, &old))
+    {
+        stock_say("[stock] monster camera off: its camera distances couldn't be made writable\n");
+        return;
+    }
     stock_detour_ex("monster camera", 0x6163A6, FOLLOW_END, sizeof FOLLOW_END, 0, guard_monster_cam, 0);
 }
