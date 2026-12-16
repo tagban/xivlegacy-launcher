@@ -133,6 +133,31 @@ pub const SWITCHES: &[Switch] = &[
         choices: &[("On", None), ("Off", Some("0"))],
     },
     Switch {
+        name: "XIVLEGACY_STOCK_PROFILE",
+        help: "with XIVLEGACY_STOCK: once a minute, write where the game spends its time ([profile] lines in game.log), for speed work",
+        choices: &[("Off", None), ("On", Some("1"))],
+    },
+    Switch {
+        name: "XIVLEGACY_STOCK_VSYNC",
+        help: "with XIVLEGACY_STOCK: Off shows frames at once instead of waiting for the screen, so the fps lines show more than 60",
+        choices: &[("On", None), ("Off", Some("0"))],
+    },
+    Switch {
+        name: "XIVLEGACY_STOCK_DXVK",
+        help: "with XIVLEGACY_STOCK: Direct3D 9 through DXVK (Vulkan); put DXVK's 32-bit d3d9.dll in %APPDATA%\\XIVLegacy\\dxvk first",
+        choices: &[("Off", None), ("On", Some("1"))],
+    },
+    Switch {
+        name: "XIVLEGACY_STOCK_LAA",
+        help: "with XIVLEGACY_STOCK: let the 32-bit game use 4 GB of memory instead of 2 GB (runs a copy of the exe with that flag set)",
+        choices: &[("Off", None), ("On", Some("1"))],
+    },
+    Switch {
+        name: "XIVLEGACY_STOCK_PRIORITY",
+        help: "with XIVLEGACY_STOCK: the game above normal priority, with Windows' power throttling off for it",
+        choices: &[("Off", None), ("On", Some("1"))],
+    },
+    Switch {
         name: "XIVLEGACY_STOCK_FIXES",
         help: "with XIVLEGACY_STOCK: Off runs the original game exactly as it shipped, without our fixes for its own crashes",
         choices: &[("On", None), ("Off", Some("0"))],

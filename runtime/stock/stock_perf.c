@@ -50,6 +50,10 @@ void stock_report_start(void);                        /* stock_report.c */
 void stock_files_start(void);                         /* stock_files.c */
 void stock_features_frame(void);                      /* stock_features.c */
 void stock_report_frame(void* swap_chain, void* device); /* stock_report.c */
+void stock_tune_start(void);                          /* stock_tune.c */
+void stock_tune_frame(void);
+void stock_tune_present_params(void* pp, const char* where);
+void* stock_tune_dxvk_create9(void);
 
 typedef HRESULT(WINAPI* CreateDeviceFn)(void*, UINT, DWORD, HWND, DWORD, void*, void**);
 typedef HRESULT(WINAPI* PresentFn)(void*, const RECT*, const RECT*, HWND, const void*);
@@ -206,6 +210,7 @@ static void log_machine(void)
 static void frame_tick(const char* via)
 {
     stock_features_frame(); /* a knockback slide in progress */
+    stock_tune_frame();
     static LARGE_INTEGER freq, start, prev;
     static double worst;
     static unsigned frames, slow;
@@ -274,8 +279,9 @@ static void hook_swap_chain(void* sc)
 
 static HRESULT WINAPI my_create_sc(void* self, void* pp, void** sc)
 {
+    stock_tune_present_params(pp, "CreateAdditionalSwapChain");
     HRESULT hr = real_create_sc(self, pp, sc);
-    if (SUCCEEDED(hr) && sc)
+    if (SUCCEEDED(hr) && sc && g_timing)
         hook_swap_chain(*sc);
     return hr;
 }
@@ -311,17 +317,27 @@ static HRESULT WINAPI my_dipup(void* s, DWORD t, UINT a, UINT b, UINT c, const v
     return real_dipup(s, t, a, b, c, d, e, f, g);
 }
 
+typedef HRESULT(WINAPI* ResetFn)(void*, void*);
+static ResetFn real_reset;
+static HRESULT WINAPI my_reset(void* self, void* pp)
+{
+    stock_tune_present_params(pp, "Reset");
+    return real_reset(self, pp);
+}
+
 static HRESULT WINAPI my_create_device(void* self, UINT ad, DWORD type, HWND w, DWORD flags, void* pp, void** dev)
 {
+    stock_tune_present_params(pp, "CreateDevice");
     HRESULT hr = real_create_device(self, ad, type, w, flags, pp, dev);
     if (SUCCEEDED(hr) && dev && *dev)
     {
         void** vt = *(void***)*dev;
         patch_vt(vt, 4, (void*)my_texmem, (void**)&real_texmem);
+        patch_vt(vt, 13, (void*)my_create_sc, (void**)&real_create_sc); /* vsync switch, and frame timing */
+        patch_vt(vt, 16, (void*)my_reset, (void**)&real_reset);
         if (g_timing)
         {
             patch_vt(vt, 17, (void*)my_present, (void**)&real_present);
-            patch_vt(vt, 13, (void*)my_create_sc, (void**)&real_create_sc);
             void* sc = NULL;
             if (SUCCEEDED(((GetSwapChainFn)vt[14])(*dev, 0, &sc)) && sc)
             {
@@ -342,7 +358,15 @@ static HRESULT WINAPI my_create_device(void* self, UINT ad, DWORD type, HWND w, 
 
 static void* WINAPI my_create9(UINT v)
 {
-    void* d3d = real_create9(v);
+    static Create9Fn dxvk;
+    static int looked;
+    if (!looked)
+        looked = 1, dxvk = (Create9Fn)stock_tune_dxvk_create9();
+    void* d3d = dxvk ? dxvk(v) : NULL;
+    if (dxvk && !d3d)
+        say("[tune] DXVK's Direct3DCreate9 failed: Windows' Direct3D 9 is used\n");
+    if (!d3d)
+        d3d = real_create9(v);
     if (d3d)
         patch_vt(*(void***)d3d, 16, (void*)my_create_device, (void**)&real_create_device);
     return d3d;
@@ -430,6 +454,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
     AddVectoredExceptionHandler(1, on_exception);
     stock_fixes_apply();
     stock_report_start();
+    stock_tune_start();
     const char* hooks = getenv("XIVLEGACY_STOCK_HOOKS");
     if (hooks && strcmp(hooks, "0") == 0)
     {

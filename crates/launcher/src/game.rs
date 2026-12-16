@@ -202,7 +202,7 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
     use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
 
     let slot = host_slot(host)?;
-    let exe = game_dir.join("ffxivgame.exe");
+    let mut exe = game_dir.join("ffxivgame.exe");
     // the speed-test helper's log (runtime/stock): game.log, the last one kept as game.prev.log
     let logs = crate::config::dir().join("logs");
     std::fs::create_dir_all(&logs)?;
@@ -217,6 +217,16 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
         }
     }
     unsafe { std::env::set_var("XIVLEGACY_LOGS", &logs) };
+    // the 4 GB switch: a copy of the exe beside it with that flag in its header
+    if std::env::var("XIVLEGACY_STOCK_LAA").is_ok_and(|v| v == "1") {
+        match large_address_copy(&exe) {
+            Ok(copy) => {
+                crate::config::log(&format!("4 GB switch: running {}", copy.display()));
+                exe = copy;
+            }
+            Err(e) => crate::config::log(&format!("4 GB switch: no copy ({e:#}); the game runs with 2 GB")),
+        }
+    }
     // for the helper's bug reports (runtime/stock/stock_report.c), as our own client gets them
     unsafe {
         std::env::set_var("XIVLEGACY_LOBBY", host);
@@ -335,6 +345,36 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
 #[cfg(windows)]
 const EARLY_EXIT_MS: u32 = 30_000;
 
+/// The XIVLEGACY_STOCK_LAA switch: ffxivgame_laa.exe beside the original, the same bytes but for
+/// IMAGE_FILE_LARGE_ADDRESS_AWARE in its header, so Windows gives the 32-bit game 4 GB of address
+/// space instead of 2. Made again when the original changes; needs a game folder we can write to.
+#[cfg(windows)]
+fn large_address_copy(exe: &std::path::Path) -> Result<std::path::PathBuf> {
+    use anyhow::Context;
+    let out = exe.with_file_name("ffxivgame_laa.exe");
+    let src = std::fs::metadata(exe)?;
+    let fresh = std::fs::metadata(&out)
+        .is_ok_and(|m| m.len() == src.len() && m.modified().ok() >= src.modified().ok());
+    if !fresh {
+        let mut b = std::fs::read(exe)?;
+        b = set_large_address_aware(b)?;
+        std::fs::write(&out, &b).with_context(|| format!("writing {}", out.display()))?;
+    }
+    Ok(out)
+}
+
+/// The exe's bytes with IMAGE_FILE_LARGE_ADDRESS_AWARE (0x20) set in its file header.
+pub fn set_large_address_aware(mut b: Vec<u8>) -> Result<Vec<u8>> {
+    let pe = b.get(0x3c..0x40).map(|s| u32::from_le_bytes(s.try_into().unwrap()) as usize);
+    let Some(pe) = pe.filter(|&pe| b.get(pe..pe + 4) == Some(&b"PE\0\0"[..])) else {
+        bail!("not a Windows program");
+    };
+    let at = pe + 22; // the file header's Characteristics
+    let c = u16::from_le_bytes([b[at], b[at + 1]]) | 0x20;
+    b[at..at + 2].copy_from_slice(&c.to_le_bytes());
+    Ok(b)
+}
+
 /// Loads the speed-test helper (runtime/stock: frame timing into game.log) into the original game,
 /// still suspended, with the 32-bit injector beside the host. A failure is logged and the game
 /// runs without it.
@@ -393,6 +433,18 @@ pub fn launch(_game_dir: &Path, host: &str, session_id: &str, _module: Option<&P
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn large_address_flag() {
+        let mut exe = vec![0u8; 0x100];
+        exe[0x3c] = 0x80;
+        exe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        exe[0x80 + 22] = 0x03;
+        exe[0x80 + 23] = 0x01;
+        let out = super::set_large_address_aware(exe).unwrap();
+        assert_eq!(u16::from_le_bytes([out[0x96], out[0x97]]), 0x0123);
+        assert!(super::set_large_address_aware(vec![0u8; 0x40]).is_err());
+    }
+
     use super::*;
 
     #[test]
