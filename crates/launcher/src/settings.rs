@@ -148,6 +148,11 @@ pub const SWITCHES: &[Switch] = &[
         choices: &[("Off", None), ("On", Some("1"))],
     },
     Switch {
+        name: "XIVLEGACY_STOCK_FPSCAP",
+        help: "with XIVLEGACY_STOCK: the game's own frame cap (60) raised; set VSync Off too, or the screen's rate still caps it",
+        choices: &[("Game (60)", None), ("120", Some("120")), ("144", Some("144")), ("240", Some("240")), ("1000", Some("1000"))],
+    },
+    Switch {
         name: "XIVLEGACY_STOCK_FIXES",
         help: "with XIVLEGACY_STOCK: Off runs the original game exactly as it shipped, without our fixes for its own crashes",
         choices: &[("On", None), ("Off", Some("0"))],

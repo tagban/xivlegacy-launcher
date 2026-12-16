@@ -368,9 +368,43 @@ void stock_tune_frame(void)
         g_frame_tid = GetCurrentThreadId();
 }
 
+/* XIVLEGACY_STOCK_FPSCAP=<fps>: the game's own frame limiter (0x4E8D40, called once a frame) waits
+ * until 1,000,000/cap microseconds have passed since the last frame, by Sleep and timeGetTime. The
+ * cap comes from this+0x424 (a setting, 60), read at 0x4E8D97 by `mov ebp,[esi+0x424]`; that read
+ * becomes `mov ebp,<fps>; nop`. Its other path (0x4E8EA2, a 30 fps cap in some states) is left as is.
+ * On a fast PC the frame thread sleeps there ~75% of each frame, so the cap is what holds it at 60. */
+static void fps_cap(void)
+{
+    const char* v = getenv("XIVLEGACY_STOCK_FPSCAP");
+    if (!v || !*v)
+        return;
+    unsigned fps = (unsigned)strtoul(v, NULL, 10);
+    if (fps < 30 || fps > 1000)
+    {
+        stock_say("[tune] frame cap: %s is not 30-1000; the game keeps its own\n", v);
+        return;
+    }
+    uint8_t* at = (uint8_t*)0x4E8D97;
+    static const uint8_t want[6] = {0x8B, 0xAE, 0x24, 0x04, 0x00, 0x00};
+    if (memcmp(at, want, sizeof want) != 0)
+    {
+        stock_say("[tune] frame cap: not the 1.23b code at 0x4E8D97; the game keeps its own\n");
+        return;
+    }
+    uint8_t code[6] = {0xBD, (uint8_t)fps, (uint8_t)(fps >> 8), 0, 0, 0x90};
+    DWORD old;
+    if (!VirtualProtect(at, sizeof code, PAGE_EXECUTE_READWRITE, &old))
+        return;
+    memcpy(at, code, sizeof code);
+    VirtualProtect(at, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), at, sizeof code);
+    stock_say("[tune] frame cap %u fps (XIVLEGACY_STOCK_FPSCAP; the game's own is 60)\n", fps);
+}
+
 void stock_tune_start(void)
 {
     priority();
+    fps_cap();
     const char* prof = getenv("XIVLEGACY_PROFILE");
     if (!prof || !*prof)
         return;
