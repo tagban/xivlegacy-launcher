@@ -133,16 +133,6 @@ pub const SWITCHES: &[Switch] = &[
         choices: &[("On", None), ("Off", Some("0"))],
     },
     Switch {
-        name: "XIVLEGACY_STOCK_PROFILE",
-        help: "with XIVLEGACY_STOCK: once a minute, write where the game spends its time ([profile] lines in game.log), for speed work",
-        choices: &[("Off", None), ("On", Some("1"))],
-    },
-    Switch {
-        name: "XIVLEGACY_STOCK_VSYNC",
-        help: "with XIVLEGACY_STOCK: Off shows frames at once instead of waiting for the screen, so the fps lines show more than 60",
-        choices: &[("On", None), ("Off", Some("0"))],
-    },
-    Switch {
         name: "XIVLEGACY_STOCK_DXVK",
         help: "with XIVLEGACY_STOCK: Direct3D 9 through DXVK (Vulkan); put DXVK's 32-bit d3d9.dll in %APPDATA%\\XIVLegacy\\dxvk first",
         choices: &[("Off", None), ("On", Some("1"))],
@@ -209,7 +199,8 @@ pub const PROFILES: &[Profile] = &[
      * naps off (no 30 ms nap a frame while loading or answering a tap) */
     Profile { name: "Speed test H (FRAMEPACE=0)", tag: "speed H", env: &[MEASURE, ("XIVLEGACY_FRAMEPACE", "0")] },
     Profile { name: "Speed test I (SLOW_LOADING=1)", tag: "speed I", env: &[MEASURE, ("XIVLEGACY_SLOW_LOADING", "1")] },
-    /* Windows: the sampling profiler (host_win.c), 2 minutes from a minute after the start */
+    /* the sampling profiler (Mac: tests/boot.c; Windows: host_win.c, or runtime/stock/stock_tune.c
+     * for the original game), 2 minutes from a minute after the start */
     Profile { name: "Speed test P (profile)", tag: "speed P", env: &[MEASURE, ("XIVLEGACY_PROFILE", "120:60")] },
 ];
 

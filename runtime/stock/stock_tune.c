@@ -1,12 +1,14 @@
 /* xivlegacy-stock.dll: speed test switches for the original 1.23b game, each off by default, so a
  * player can turn one on and compare the [perf] lines in game.log with and without it.
  *
- *   XIVLEGACY_STOCK_PROFILE=1   once a minute, the game functions the frame thread spends its time
- *                               in (sampled about 1,000 times a second) and the CPU each game thread
- *                               used, as [profile] lines. Addresses are ffxivgame+offset; the samples
- *                               cost the frame thread a percent or two.
- *   XIVLEGACY_STOCK_VSYNC=0     present frames at once instead of waiting for the screen's refresh,
- *                               so the fps lines show what the PC can do above 60.
+ *   XIVLEGACY_PROFILE=<seconds>[:<delay>]   as on the Mac (tests/boot.c): <delay> seconds after
+ *                               the first frame, the frame thread is sampled about 1,000 times a
+ *                               second for <seconds>, then the game functions it spent its time in
+ *                               and the CPU each game thread used are written as [profile] lines.
+ *                               Addresses are the game's own (as the Mac's f_<address> names); the
+ *                               samples cost the frame thread a percent or two.
+ *   XIVLEGACY_VSYNC=0 or 1      the launcher's VSync setting, as on the Mac: 0 presents frames at once
+ *                               instead of waiting for the screen's refresh (fps above 60), 1 waits.
  *   XIVLEGACY_STOCK_DXVK=1      Direct3D 9 from DXVK (Vulkan) instead of Windows: the player puts
  *                               DXVK's 32-bit d3d9.dll in %APPDATA%\XIVLegacy\dxvk\.
  *   XIVLEGACY_STOCK_PRIORITY=1  the game above normal priority, and Windows' power throttling (the
@@ -37,13 +39,15 @@ static int on(const char* name, const char* value)
 /* D3DPRESENT_PARAMETERS.PresentationInterval is its 14th DWORD */
 void stock_tune_present_params(void* pp, const char* where)
 {
-    if (!pp || !on("XIVLEGACY_STOCK_VSYNC", "0"))
+    const char* v = getenv("XIVLEGACY_VSYNC");
+    if (!pp || !v || (*v != '0' && *v != '1'))
         return;
     DWORD* p = (DWORD*)pp;
     static LONG said;
     if (InterlockedIncrement(&said) <= 4)
-        stock_say("[tune] vsync off at %s (the game asked for interval %#lx)\n", where, (unsigned long)p[13]);
-    p[13] = D3DPRESENT_INTERVAL_IMMEDIATE;
+        stock_say("[tune] VSync %s at %s (XIVLEGACY_VSYNC; the game asked for interval %#lx)\n", *v == '1' ? "on" : "off",
+                  where, (unsigned long)p[13]);
+    p[13] = *v == '1' ? 1u /* D3DPRESENT_INTERVAL_ONE */ : D3DPRESENT_INTERVAL_IMMEDIATE;
 }
 
 /* --- DXVK ------------------------------------------------------------------------------------- */
@@ -316,11 +320,14 @@ static void report_threads(double secs) /* 0: only note the counts */
     stock_say("%s\n", line);
 }
 
+static unsigned g_prof_secs = 120, g_prof_delay = 60;
+
 static DWORD WINAPI profiler(void* unused)
 {
     (void)unused;
     while (!g_frame_tid)
         Sleep(100);
+    Sleep(g_prof_delay * 1000);
     HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, g_frame_tid);
     if (!th)
     {
@@ -328,8 +335,8 @@ static DWORD WINAPI profiler(void* unused)
         return 0;
     }
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-    stock_say("[profile] sampling the frame thread (%lu) about 1,000 times a second; addresses are in "
-              "ffxivgame.exe as loaded at %#x\n", (unsigned long)g_frame_tid, g_base);
+    stock_say("[profile] sampling the frame thread (%lu) about 1,000 times a second for %u s; addresses are in "
+              "ffxivgame.exe as loaded at %#x\n", (unsigned long)g_frame_tid, g_prof_secs, g_base);
     report_threads(0); /* the starting CPU counts */
     ULONGLONG start = GetTickCount64();
     unsigned n = 0;
@@ -339,7 +346,7 @@ static DWORD WINAPI profiler(void* unused)
         n++;
         Sleep(1);
         ULONGLONG now = GetTickCount64();
-        if (now - start >= 60000)
+        if (now - start >= (ULONGLONG)g_prof_secs * 1000)
         {
             double secs = (double)(now - start) / 1000.0;
             stock_say("[profile] %u samples in %.0f s; self = time in that function itself, incl = time in calls "
@@ -348,7 +355,8 @@ static DWORD WINAPI profiler(void* unused)
             report("incl", g_incl, n, 40);
             report("out", g_out, n, 15);
             report_threads(secs);
-            start = now, n = 0;
+            stock_say("[profile] done\n");
+            return 0;
         }
     }
 }
@@ -363,8 +371,13 @@ void stock_tune_frame(void)
 void stock_tune_start(void)
 {
     priority();
-    if (!on("XIVLEGACY_STOCK_PROFILE", "1"))
+    const char* prof = getenv("XIVLEGACY_PROFILE");
+    if (!prof || !*prof)
         return;
+    unsigned secs = 0, delay = 0;
+    int got = sscanf(prof, "%u:%u", &secs, &delay);
+    if (got >= 1 && secs)
+        g_prof_secs = secs, g_prof_delay = got == 2 ? delay : 0;
     uint8_t* base = (uint8_t*)GetModuleHandleW(NULL);
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
     IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
@@ -374,5 +387,6 @@ void stock_tune_start(void)
     HANDLE t = CreateThread(NULL, 0, profiler, NULL, 0, NULL);
     if (t)
         CloseHandle(t);
-    stock_say("[tune] profiler on: [profile] lines once a minute from the first frame\n");
+    stock_say("[tune] profiler on (XIVLEGACY_PROFILE): %u s of samples from %u s after the first frame\n", g_prof_secs,
+              g_prof_delay);
 }
