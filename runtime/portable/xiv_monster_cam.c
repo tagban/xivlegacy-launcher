@@ -59,6 +59,7 @@
 /* 0x6163A6: pop esi; ret, the end of 0x616380 (eax = the chara the camera follows, esi = the camera) */
 static const uint8_t FOLLOW_CODE[] = { 0x8B, 0x86, 0x18, 0x01, 0x00, 0x00, 0x8B, 0x80, 0xD0, 0x00, 0x00, 0x00, 0x5E, 0xC3 };
 #define FOLLOW_CODE_AT 0x0061639Au
+#define FOLLOW_HOOK_AT 0x006163A6u
 
 static int g_on = -1, g_verbose;
 static float g_base[3]; /* the game's default, min and max distance */
@@ -94,7 +95,9 @@ static int setup(void)
     g_verbose = e && *e == '2';
     if (!g_on)
         return 0;
-    for (uint32_t i = 0; i < sizeof FOLLOW_CODE; ++i)
+    /* only the bytes before the hook point (0x6163A6): the Windows stock helper's detour has already
+     * replaced the last two (pop esi; ret) by the time this runs */
+    for (uint32_t i = 0; i < FOLLOW_HOOK_AT - FOLLOW_CODE_AT; ++i)
         if (!readable(FOLLOW_CODE_AT + i, 1) || rd8(FOLLOW_CODE_AT + i) != FOLLOW_CODE[i])
             g_on = 0;
     g_base[0] = rdf32(DIST_DEFAULT), g_base[1] = rdf32(DIST_MIN), g_base[2] = rdf32(DIST_MAX);

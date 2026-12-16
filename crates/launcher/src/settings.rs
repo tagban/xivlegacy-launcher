@@ -128,9 +128,34 @@ pub const SWITCHES: &[Switch] = &[
         choices: &[("On", None), ("Off", Some("0"))],
     },
     Switch {
+        name: "XIVLEGACY_FPS",
+        help: "with XIVLEGACY_STOCK (Windows): On shows the frame rate in the top right corner of the game",
+        choices: &[("Off", None), ("On", Some("1"))],
+    },
+    Switch {
         name: "XIVLEGACY_STOCK_HOOKS",
         help: "with XIVLEGACY_STOCK: Off leaves the original game's graphics alone (no frame timing), to tell a crash of the timing helper from one of the game",
         choices: &[("On", None), ("Off", Some("0"))],
+    },
+    Switch {
+        name: "XIVLEGACY_STOCK_DXVK",
+        help: "with XIVLEGACY_STOCK: Direct3D 9 through DXVK (Vulkan); put DXVK's 32-bit d3d9.dll in %APPDATA%\\XIVLegacy\\dxvk first",
+        choices: &[("Off", None), ("On", Some("1"))],
+    },
+    Switch {
+        name: "XIVLEGACY_STOCK_LAA",
+        help: "with XIVLEGACY_STOCK: let the 32-bit game use 4 GB of memory instead of 2 GB (runs a copy of the exe with that flag set)",
+        choices: &[("Off", None), ("On", Some("1"))],
+    },
+    Switch {
+        name: "XIVLEGACY_STOCK_PRIORITY",
+        help: "with XIVLEGACY_STOCK: the game above normal priority, with Windows' power throttling off for it",
+        choices: &[("Off", None), ("On", Some("1"))],
+    },
+    Switch {
+        name: "XIVLEGACY_STOCK_FPSCAP",
+        help: "with XIVLEGACY_STOCK: the game's own frame cap (60) raised; set VSync Off too, or the screen's rate still caps it",
+        choices: &[("Game (60)", None), ("120", Some("120")), ("144", Some("144")), ("240", Some("240")), ("1000", Some("1000"))],
     },
     Switch {
         name: "XIVLEGACY_STOCK_FIXES",
@@ -184,7 +209,8 @@ pub const PROFILES: &[Profile] = &[
      * naps off (no 30 ms nap a frame while loading or answering a tap) */
     Profile { name: "Speed test H (FRAMEPACE=0)", tag: "speed H", env: &[MEASURE, ("XIVLEGACY_FRAMEPACE", "0")] },
     Profile { name: "Speed test I (SLOW_LOADING=1)", tag: "speed I", env: &[MEASURE, ("XIVLEGACY_SLOW_LOADING", "1")] },
-    /* Windows: the sampling profiler (host_win.c), 2 minutes from a minute after the start */
+    /* the sampling profiler (Mac: tests/boot.c; Windows: host_win.c, or runtime/stock/stock_tune.c
+     * for the original game), 2 minutes from a minute after the start */
     Profile { name: "Speed test P (profile)", tag: "speed P", env: &[MEASURE, ("XIVLEGACY_PROFILE", "120:60")] },
 ];
 

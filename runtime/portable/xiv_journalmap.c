@@ -281,7 +281,12 @@ int xiv_journalmap_redirect(const char* guest_path, const char* host_path, char*
         {
             for (int b = 0; b < 4; ++b)
                 file[SCRIPT_HEADER + at + (size_t)b] = (uint8_t)(patched >> (8 * b)) ^ KEY;
+            /* TMPDIR on a Mac or Linux; Windows has TEMP (or TMP) and no /tmp */
             const char* tmp = getenv("TMPDIR");
+            if (!tmp || !*tmp)
+                tmp = getenv("TEMP");
+            if (!tmp || !*tmp)
+                tmp = getenv("TMP");
             char dir[1024];
             snprintf(dir, sizeof dir, "%s/xivlegacy-scripts", tmp && *tmp ? tmp : "/tmp");
             plat_mkdir(dir);

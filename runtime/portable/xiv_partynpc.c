@@ -269,7 +269,12 @@ int xiv_partynpc_redirect(const char* guest_path, const char* host_path, char* o
             for (int w = 0; w < 3; ++w)
                 for (int b = 0; b < 4; ++b)
                     file[SCRIPT_HEADER + at + 4 * (size_t)w + (size_t)b] = (uint8_t)(patched[w] >> (8 * b)) ^ KEY;
+            /* TMPDIR on a Mac or Linux; Windows has TEMP (or TMP) and no /tmp */
             const char* tmp = getenv("TMPDIR");
+            if (!tmp || !*tmp)
+                tmp = getenv("TEMP");
+            if (!tmp || !*tmp)
+                tmp = getenv("TMP");
             char dir[1024];
             snprintf(dir, sizeof dir, "%s/xivlegacy-scripts", tmp && *tmp ? tmp : "/tmp");
             plat_mkdir(dir);
@@ -285,6 +290,8 @@ int xiv_partynpc_redirect(const char* guest_path, const char* host_path, char* o
     free(file);
     if (ok)
         rt_log("[partynpc] party list: NPC members show their HP and MP numbers\n");
+    else if (found == 1)
+        rt_log("[partynpc] couldn't write the changed party list script to %s; left as it is\n", out);
     else
         rt_log("[partynpc] %s: not the party list script this expects (%d matches); left as it is\n", guest_path, found);
     return ok;
