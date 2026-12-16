@@ -236,6 +236,7 @@ static const uint32_t CLASS_SIZE[] = {
 #define CLASSES (sizeof CLASS_SIZE / sizeof CLASS_SIZE[0])
 
 static uint32_t g_free[CLASSES], g_bump[CLASSES], g_bump_end[CLASSES];
+static uint8_t g_run_class[GRANULES]; /* class + 1 for the granules of a small-block run, else 0 */
 static uint64_t g_large_bytes, g_run_bytes; /* the heap's own reservations, for gheap_stats */
 
 static unsigned class_for(uint32_t total)
@@ -274,6 +275,8 @@ static uint32_t heap_alloc(uint32_t size, int zero)
                 return 0;
             g_bump[c] = run;
             g_bump_end[c] = run + RUN;
+            for (uint32_t g = run / GRANULE; g < (run + RUN) / GRANULE; ++g)
+                g_run_class[g] = (uint8_t)(c + 1);
             g_run_bytes += RUN;
         }
         h = g_bump[c];
@@ -318,6 +321,42 @@ void gheap_stats(uint64_t* large, uint64_t* runs)
 uint32_t gheap_size(uint32_t p)
 {
     return live(p) ? rd32(p - 8) : ~0u;
+}
+
+/* The block holding guest address a (its header included), for the crash log: its start, past the
+ * header, and the size last asked for. 1 if the block is live, 0 if it was freed (a small block
+ * keeps its header's size when freed; a large one's reservation is released), -1 if a isn't in a
+ * block. Reads only, without the lock: for diagnostics. */
+int gheap_block_of(uint32_t a, uint32_t* p, uint32_t* size)
+{
+    uint32_t g = a / GRANULE;
+    if (a < LOW_RESERVED || a >= HIGH_RESERVED || !g_used[g])
+        return -1;
+    uint32_t s = g; /* back to the reservation's first granule */
+    for (uint32_t k = 0; k < 4096 && s && !g_res[s] && g_used[s - 1]; ++k)
+        --s;
+    if (!g_res[s])
+        return -1;
+    uint32_t base = s * GRANULE, h;
+    unsigned c = g_run_class[g];
+    if (c)
+    {
+        uint32_t cs = CLASS_SIZE[c - 1];
+        h = base + (a - base) / cs * cs;
+        if (!gwin_is_committed(h))
+            return -1;
+        uint32_t tag = rd32(h + 4);
+        if ((tag != (TAG | (c - 1)) && (tag || !rd32(h))) || rd32(h) + 8 > cs) /* never handed out, or not a header */
+            return -1;
+    }
+    else
+    {
+        h = base;
+        if (!gwin_is_committed(h) || rd32(h + 4) != (TAG | CLASS_LARGE) || a >= h + 8 + rd32(h))
+            return -1;
+    }
+    *p = h + 8, *size = rd32(h);
+    return rd32(h + 4) != 0;
 }
 
 static uint32_t heap_realloc(uint32_t p, uint32_t size, int zero, int in_place_only)

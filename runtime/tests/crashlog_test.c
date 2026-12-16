@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/mman.h>
 
+#include "gthread.h"
 #include "guest.h"
 #include "xiv_crashlog.h"
 
@@ -24,6 +25,9 @@ uint32_t gheap_alloc(uint32_t size, int zero)
         memset(GUEST_PTR(p), 0, size);
     return p;
 }
+
+GThread* gt_current(void) { return NULL; }
+int gheap_block_of(uint32_t a, uint32_t* p, uint32_t* size) { (void)a, (void)p, (void)size; return -1; }
 
 #define TEXT_LO 0x00401000u
 #define TEXT_HI 0x00E00000u

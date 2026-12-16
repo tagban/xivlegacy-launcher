@@ -28,5 +28,6 @@ uint32_t gheap_alloc(uint32_t size, int zero);
 void gheap_free(uint32_t p);
 uint32_t gheap_realloc(uint32_t p, uint32_t size, int zero, int in_place_only);
 uint32_t gheap_size(uint32_t p);
+int gheap_block_of(uint32_t a, uint32_t* p, uint32_t* size); /* the block holding a: 1 live, 0 freed, -1 none */
 void gheap_stats(uint64_t* large, uint64_t* runs); /* bytes reserved for large blocks and small-block runs */ /* ~0u if p is not a live block */
 uint32_t gheap_strdup(const char* s);
