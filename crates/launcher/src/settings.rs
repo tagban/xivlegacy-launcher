@@ -128,6 +128,11 @@ pub const SWITCHES: &[Switch] = &[
         choices: &[("On", None), ("Off", Some("0"))],
     },
     Switch {
+        name: "XIVLEGACY_FPS",
+        help: "with XIVLEGACY_STOCK (Windows): On shows the frame rate in the top right corner of the game",
+        choices: &[("Off", None), ("On", Some("1"))],
+    },
+    Switch {
         name: "XIVLEGACY_STOCK_HOOKS",
         help: "with XIVLEGACY_STOCK: Off leaves the original game's graphics alone (no frame timing), to tell a crash of the timing helper from one of the game",
         choices: &[("On", None), ("Off", Some("0"))],

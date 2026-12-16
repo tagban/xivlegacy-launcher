@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <io.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static FILE* g_log;
@@ -207,6 +208,112 @@ static void log_machine(void)
 }
 
 /* one shown frame: from the device's Present or a swap chain's (the game uses the latter) */
+/* XIVLEGACY_FPS: the frame rate drawn in the top right corner, refreshed twice a second */
+static int g_fps_overlay = -1;
+static volatile LONG g_fps_tenths; /* the last half second's frames a second, x10 */
+
+static void fps_window(LARGE_INTEGER now, LARGE_INTEGER freq)
+{
+    static LARGE_INTEGER since;
+    static unsigned n;
+    if (!since.QuadPart)
+        since = now;
+    n++;
+    double secs = (double)(now.QuadPart - since.QuadPart) / (double)freq.QuadPart;
+    if (secs >= 0.5)
+    {
+        InterlockedExchange(&g_fps_tenths, (LONG)(n * 10.0 / secs + 0.5));
+        since = now, n = 0;
+    }
+}
+
+/* 3x5 cells a character, rows top to bottom, bit 2 = left column */
+static unsigned char glyph(char c, int row)
+{
+    static const unsigned char digits[10][5] = {
+        { 7, 5, 5, 5, 7 }, { 2, 6, 2, 2, 7 }, { 7, 1, 7, 4, 7 }, { 7, 1, 7, 1, 7 }, { 5, 5, 7, 1, 1 },
+        { 7, 4, 7, 1, 7 }, { 7, 4, 7, 5, 7 }, { 7, 1, 1, 1, 1 }, { 7, 5, 7, 5, 7 }, { 7, 5, 7, 1, 7 },
+    };
+    static const unsigned char F[5] = { 7, 4, 6, 4, 4 }, P[5] = { 6, 5, 6, 4, 4 }, S[5] = { 7, 4, 7, 1, 7 };
+    static const unsigned char dot[5] = { 0, 0, 0, 0, 2 };
+    if (c >= '0' && c <= '9')
+        return digits[c - '0'][row];
+    switch (c)
+    {
+    case 'F': return F[row];
+    case 'P': return P[row];
+    case 'S': return S[row];
+    case '.': return dot[row];
+    default: return 0;
+    }
+}
+
+typedef HRESULT(WINAPI* ColorFillFn)(void*, void*, const RECT*, DWORD);
+typedef HRESULT(WINAPI* SurfDescFn)(void*, void*);
+typedef ULONG(WINAPI* RelFn)(void*);
+
+/* Draws "59.9 FPS" onto the back buffer with ColorFill rectangles: no render state is touched. */
+static void fps_overlay(void* dev, void* surf)
+{
+    struct { DWORD fmt, type, usage, pool, ms, msq; UINT w, h; } desc;
+    if (FAILED(((SurfDescFn)(*(void***)surf)[12])(surf, &desc)) || desc.w < 64 || desc.h < 64)
+        return;
+    LONG t = g_fps_tenths;
+    char text[24];
+    snprintf(text, sizeof text, "%ld.%ld FPS", t / 10, t % 10);
+    int len = (int)strlen(text);
+    int cell = (int)desc.h / 300;
+    if (cell < 2)
+        cell = 2;
+    int pad = cell * 2, cw = 4 * cell; /* 3 cells and a gap */
+    int bw = len * cw - cell + 2 * pad, bh = 5 * cell + 2 * pad;
+    int x0 = (int)desc.w - bw - cell * 4, y0 = cell * 4;
+    ColorFillFn fill = (ColorFillFn)(*(void***)dev)[35];
+    RECT bg = { x0, y0, x0 + bw, y0 + bh };
+    if (FAILED(fill(dev, surf, &bg, 0xC0000000u)))
+        return;
+    DWORD color = t >= 550 ? 0xFF7CFC7Cu : t >= 300 ? 0xFFFFE066u : 0xFFFF6B6Bu;
+    for (int i = 0; i < len; i++)
+        for (int row = 0; row < 5; row++)
+        {
+            unsigned char bits = glyph(text[i], row);
+            for (int col = 0; col < 3; col++)
+                if (bits & (4 >> col))
+                {
+                    int x = x0 + pad + i * cw + col * cell, y = y0 + pad + row * cell;
+                    RECT r = { x, y, x + cell, y + cell };
+                    fill(dev, surf, &r, color);
+                }
+        }
+}
+
+static void fps_overlay_device(void* dev)
+{
+    void* surf = NULL; /* IDirect3DDevice9::GetBackBuffer(0, 0, MONO) */
+    typedef HRESULT(WINAPI * GetBbFn)(void*, UINT, UINT, DWORD, void**);
+    if (SUCCEEDED(((GetBbFn)(*(void***)dev)[18])(dev, 0, 0, 0, &surf)) && surf)
+    {
+        fps_overlay(dev, surf);
+        ((RelFn)(*(void***)surf)[2])(surf);
+    }
+}
+
+static void fps_overlay_swap_chain(void* sc)
+{
+    void *surf = NULL, *dev = NULL; /* IDirect3DSwapChain9::GetBackBuffer(0, MONO), GetDevice */
+    typedef HRESULT(WINAPI * ScGetBbFn)(void*, UINT, DWORD, void**);
+    typedef HRESULT(WINAPI * ScGetDevFn)(void*, void**);
+    if (SUCCEEDED(((ScGetDevFn)(*(void***)sc)[8])(sc, &dev)) && dev)
+    {
+        if (SUCCEEDED(((ScGetBbFn)(*(void***)sc)[5])(sc, 0, 0, &surf)) && surf)
+        {
+            fps_overlay(dev, surf);
+            ((RelFn)(*(void***)surf)[2])(surf);
+        }
+        ((RelFn)(*(void***)dev)[2])(dev);
+    }
+}
+
 static void frame_tick(const char* via)
 {
     stock_features_frame(); /* a knockback slide in progress */
@@ -220,6 +327,10 @@ static void frame_tick(const char* via)
     {
         QueryPerformanceFrequency(&freq);
         start = prev = now;
+        const char* fv = getenv("XIVLEGACY_FPS");
+        g_fps_overlay = fv && *fv && strcmp(fv, "0") != 0;
+        if (g_fps_overlay)
+            say("[stock] frame rate on screen (XIVLEGACY_FPS)\n");
         log_machine();
         say("[stock] first frame shown through %s\n", via);
     }
@@ -227,6 +338,7 @@ static void frame_tick(const char* via)
     {
         double ms = (double)(now.QuadPart - prev.QuadPart) * 1000.0 / (double)freq.QuadPart;
         prev = now;
+        fps_window(now, freq);
         frames++;
         if (ms > worst)
             worst = ms;
@@ -247,6 +359,8 @@ static __thread int g_in_present;
 static HRESULT WINAPI my_present(void* self, const RECT* a, const RECT* b, HWND w, const void* d)
 {
     frame_tick("IDirect3DDevice9::Present");
+    if (g_fps_overlay > 0)
+        fps_overlay_device(self);
     stock_report_frame(NULL, self);
     g_in_present = 1; /* if the runtime's Present goes through the swap chain's, count it once */
     HRESULT hr = real_present(self, a, b, w, d);
@@ -261,6 +375,8 @@ static HRESULT WINAPI my_sc_present(void* self, const RECT* a, const RECT* b, HW
     if (!g_in_present)
     {
         frame_tick("IDirect3DSwapChain9::Present");
+        if (g_fps_overlay > 0)
+            fps_overlay_swap_chain(self);
         stock_report_frame(self, NULL);
     }
     return real_sc_present(self, a, b, w, d, f);

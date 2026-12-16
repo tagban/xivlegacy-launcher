@@ -333,6 +333,21 @@ pub fn launch(game_dir: &Path, host: &str, session_id: &str, module: Option<&Pat
     let mut code = 0u32;
     if early {
         unsafe { GetExitCodeProcess(pi.hProcess, &mut code) };
+    } else {
+        // Past its first half minute: say how it ends, so a crash shows in launcher.log (and in
+        // bug reports, which carry it) and isn't taken for the player quitting.
+        let (h, pid) = (pi.hProcess as usize, pi.dwProcessId);
+        std::thread::spawn(move || {
+            let h = h as HANDLE;
+            let mut code = 0u32;
+            unsafe {
+                WaitForSingleObject(h, u32::MAX);
+                GetExitCodeProcess(h, &mut code);
+                CloseHandle(h);
+            }
+            crate::config::log(&format!("game (pid {pid}) closed, exit code {code:#010x}: {}", exit_meaning(code)));
+        });
+        return Ok(());
     }
     unsafe { CloseHandle(pi.hProcess) };
     if early {
