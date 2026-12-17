@@ -54,6 +54,7 @@ void stock_report_frame(void* swap_chain, void* device); /* stock_report.c */
 void stock_tune_start(void);                          /* stock_tune.c */
 void stock_tune_frame(void);
 void stock_tune_present_params(void* pp, const char* where);
+void stock_tune_device_window(void* w);
 void* stock_tune_dxvk_create9(void);
 
 typedef HRESULT(WINAPI* CreateDeviceFn)(void*, UINT, DWORD, HWND, DWORD, void*, void**);
@@ -438,11 +439,29 @@ static ResetFn real_reset;
 static HRESULT WINAPI my_reset(void* self, void* pp)
 {
     stock_tune_present_params(pp, "Reset");
-    return real_reset(self, pp);
+    HRESULT hr = real_reset(self, pp);
+    static LONG said;
+    if (FAILED(hr) || InterlockedIncrement(&said) <= 8)
+        say("[stock] Reset (the device back after a tab-out or a mode change): %#lx\n", (unsigned long)hr);
+    return hr;
+}
+
+typedef HRESULT(WINAPI* TclFn)(void*);
+static TclFn real_tcl;
+static HRESULT WINAPI my_tcl(void* self)
+{
+    HRESULT hr = real_tcl(self);
+    static HRESULT last;
+    if (hr != last)
+        say("[stock] TestCooperativeLevel: %#lx%s\n", (unsigned long)hr,
+            hr == (HRESULT)0x88760868 ? " (device lost)" : hr == (HRESULT)0x88760869 ? " (ready to Reset)" : "");
+    last = hr;
+    return hr;
 }
 
 static HRESULT WINAPI my_create_device(void* self, UINT ad, DWORD type, HWND w, DWORD flags, void* pp, void** dev)
 {
+    stock_tune_device_window((void*)w);
     stock_tune_present_params(pp, "CreateDevice");
     HRESULT hr = real_create_device(self, ad, type, w, flags, pp, dev);
     if (SUCCEEDED(hr) && dev && *dev)
@@ -450,6 +469,7 @@ static HRESULT WINAPI my_create_device(void* self, UINT ad, DWORD type, HWND w, 
         void** vt = *(void***)*dev;
         patch_vt(vt, 4, (void*)my_texmem, (void**)&real_texmem);
         patch_vt(vt, 13, (void*)my_create_sc, (void**)&real_create_sc); /* vsync switch, and frame timing */
+        patch_vt(vt, 3, (void*)my_tcl, (void**)&real_tcl);
         patch_vt(vt, 16, (void*)my_reset, (void**)&real_reset);
         if (g_timing)
         {

@@ -14,6 +14,8 @@
  *   XIVLEGACY_STOCK_PRIORITY=1  the game above normal priority, and Windows' power throttling (the
  *                               "efficiency mode" that slows background-looking work) off for it.
  *
+ *   XIVLEGACY_STOCK_BORDERLESS=0  the game's own exclusive fullscreen instead of a borderless window (#102).
+ *
  * XIVLEGACY_STOCK_LAA (a 4 GB address space instead of 2 GB) is the launcher's: it has to be set in
  * the exe's header before the game starts (crates/launcher/src/game.rs). */
 #define WIN32_LEAN_AND_MEAN
@@ -37,8 +39,48 @@ static int on(const char* name, const char* value)
 #define D3DPRESENT_INTERVAL_IMMEDIATE 0x80000000u
 
 /* D3DPRESENT_PARAMETERS.PresentationInterval is its 14th DWORD */
+/* --- borderless window ------------------------------------------------------------------------- */
+
+/* Exclusive fullscreen loses the D3D9 device whenever the player tabs out, and 1.23b's own way back
+ * (Reset) fails: "Unable to detect DirectX device. The program has shut down." (launcher #102). So unless
+ * XIVLEGACY_STOCK_BORDERLESS=0, a fullscreen request becomes a window without a frame covering the
+ * game's monitor; Direct3D stretches the game's back buffer to it, and tabbing out loses nothing. */
+static HWND g_game_window;
+
+void stock_tune_device_window(void* w)
+{
+    if (w)
+        g_game_window = (HWND)w;
+}
+
+static void borderless(void* pp, const char* where)
+{
+    DWORD* p = (DWORD*)pp; /* D3DPRESENT_PARAMETERS: hDeviceWindow [7], Windowed [8], refresh [12] */
+    if (p[8] || on("XIVLEGACY_STOCK_BORDERLESS", "0"))
+        return;
+    HWND w = p[7] ? (HWND)(uintptr_t)p[7] : g_game_window;
+    p[8] = 1;
+    p[12] = 0;
+    static LONG said;
+    if (InterlockedIncrement(&said) <= 4)
+        stock_say("[tune] fullscreen %lux%lu at %s made a borderless window (XIVLEGACY_STOCK_BORDERLESS=0 for the "
+                  "game's own fullscreen)\n", (unsigned long)p[0], (unsigned long)p[1], where);
+    if (!w)
+        return;
+    MONITORINFO mi = { sizeof mi };
+    if (!GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTOPRIMARY), &mi))
+        return;
+    RECT r = mi.rcMonitor;
+    SetWindowLongPtrW(w, GWL_STYLE, (GetWindowLongPtrW(w, GWL_STYLE) & ~(LONG_PTR)(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU |
+                                                                                  WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) | WS_POPUP | WS_VISIBLE);
+    SetWindowLongPtrW(w, GWL_EXSTYLE, GetWindowLongPtrW(w, GWL_EXSTYLE) & ~(LONG_PTR)WS_EX_TOPMOST);
+    SetWindowPos(w, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+}
+
 void stock_tune_present_params(void* pp, const char* where)
 {
+    if (pp)
+        borderless(pp, where);
     const char* v = getenv("XIVLEGACY_VSYNC");
     if (!pp || !v || (*v != '0' && *v != '1'))
         return;
