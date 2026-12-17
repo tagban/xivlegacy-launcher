@@ -55,6 +55,7 @@ void stock_tune_start(void);                          /* stock_tune.c */
 void stock_tune_frame(void);
 void stock_tune_present_params(void* pp, const char* where);
 void stock_tune_device_window(void* w);
+void stock_control_start(void); /* stock_control.c */
 void* stock_tune_dxvk_create9(void);
 
 typedef HRESULT(WINAPI* CreateDeviceFn)(void*, UINT, DWORD, HWND, DWORD, void*, void**);
@@ -591,6 +592,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
     stock_fixes_apply();
     stock_report_start();
     stock_tune_start();
+    stock_control_start();
     const char* hooks = getenv("XIVLEGACY_STOCK_HOOKS");
     if (hooks && strcmp(hooks, "0") == 0)
     {

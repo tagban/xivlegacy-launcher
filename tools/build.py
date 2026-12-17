@@ -276,7 +276,7 @@ def host(args):
         run(['zig', 'cc', '-target', 'x86-windows-gnu', '-O2', '-shared', '-Ibuild/win', '-iquote', 'runtime', '-iquote', 'runtime/portable',
              '-o', 'build/win/xivlegacy-stock.dll',
              'runtime/stock/stock_perf.c', 'runtime/stock/stock_fixes.c', 'runtime/stock/stock_report.c',
-             'runtime/stock/stock_files.c', 'runtime/stock/stock_features.c', 'runtime/stock/stock_tune.c', 'runtime/portable/plat_win.c',
+             'runtime/stock/stock_files.c', 'runtime/stock/stock_features.c', 'runtime/stock/stock_tune.c', 'runtime/stock/stock_control.c', 'runtime/portable/plat_win.c',
              'runtime/portable/xiv_knockback.c', 'runtime/portable/xiv_knockback_game.c', 'runtime/portable/xiv_monster_cam.c', 'runtime/portable/xiv_ctimer.c',
              'runtime/portable/xiv_journalmap.c', 'runtime/portable/xiv_logtabs.c', 'runtime/portable/xiv_monster_moves.c',
              'runtime/portable/xiv_monster_points.c', 'runtime/portable/xiv_notice.c', 'runtime/portable/xiv_partynpc.c',

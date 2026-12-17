@@ -45,6 +45,21 @@ fn main() -> eframe::Result {
     // sound, whatever Settings say (test sessions)
     let env_mute = std::env::var("XIVLEGACY_NOAUDIO").is_ok_and(|v| !v.is_empty() && v != "0");
     MUTE.store(env_mute || args.iter().any(|a| a == "--mute"), std::sync::atomic::Ordering::Relaxed);
+    // XIVLegacy --play-stock <game folder> <lobby host> <session id>: start the original game with
+    // the helper, no window of our own (test rigs, e.g. under Wine); waits for the game to close.
+    if args.get(1).map(String::as_str) == Some("--play-stock") {
+        let (Some(dir), Some(host), Some(sid)) = (args.get(2), args.get(3), args.get(4)) else {
+            eprintln!("usage: XIVLegacy --play-stock <game folder> <lobby host> <session id>");
+            std::process::exit(2);
+        };
+        match game::launch(Path::new(dir), host, sid, None, &[]) {
+            Ok(()) => std::process::exit(0),
+            Err(e) => {
+                eprintln!("couldn't start the game: {e:#}");
+                std::process::exit(1);
+            }
+        }
+    }
     if args.get(1).map(String::as_str) == Some("--make-game") {
         let Some(dir) = args.get(2) else {
             eprintln!("usage: XIVLegacy --make-game <FINAL FANTASY XIV 1.23b folder>");
