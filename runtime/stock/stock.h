@@ -13,6 +13,7 @@ static inline uint32_t game_esp(const Regs* r) { return r->esp_ + 4; }
 typedef void (*Guard)(Regs*);
 
 void stock_say(const char* fmt, ...);
+void stock_tune_device_window(void* w);
 /* game.log, with the game's own memory (stock_fixes.c) */
 int stock_readable(uint32_t a);
 /* a detour at `at` (stock_fixes.c): see its comment */

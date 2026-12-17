@@ -14,6 +14,8 @@
  *   XIVLEGACY_STOCK_PRIORITY=1  the game above normal priority, and Windows' power throttling (the
  *                               "efficiency mode" that slows background-looking work) off for it.
  *
+ *   XIVLEGACY_STOCK_BORDERLESS=0  the game's own exclusive fullscreen instead of a borderless window (#102).
+ *
  * XIVLEGACY_STOCK_LAA (a 4 GB address space instead of 2 GB) is the launcher's: it has to be set in
  * the exe's header before the game starts (crates/launcher/src/game.rs). */
 #define WIN32_LEAN_AND_MEAN
@@ -37,8 +39,120 @@ static int on(const char* name, const char* value)
 #define D3DPRESENT_INTERVAL_IMMEDIATE 0x80000000u
 
 /* D3DPRESENT_PARAMETERS.PresentationInterval is its 14th DWORD */
+/* --- borderless window ------------------------------------------------------------------------- */
+
+/* Exclusive fullscreen loses the D3D9 device whenever the player tabs out, and 1.23b's own way back
+ * (Reset) fails: "Unable to detect DirectX device. The program has shut down." (launcher #102). So unless
+ * XIVLEGACY_STOCK_BORDERLESS=0, a fullscreen request becomes a window without a frame covering the
+ * game's monitor; Direct3D stretches the game's back buffer to it, and tabbing out loses nothing. */
+static HWND g_game_window;
+static volatile LONG g_bb_w, g_bb_h; /* the game's back buffer while borderless, else 0 */
+
+/* The game reads the mouse as GetCursorPos + ScreenToClient (its one call, 0xD31E14) and takes the client
+ * point as a back-buffer pixel, which holds in exclusive fullscreen. Borderless, the client area is the
+ * monitor (and with display scaling, its scaled size), so points are scaled into the back buffer here, and
+ * back again where the game moves the cursor (ClientToScreen + SetCursorPos at 0xD31E8E). */
+typedef BOOL(WINAPI* PointFn)(HWND, POINT*);
+static PointFn real_s2c, real_c2s;
+
+static int client_scale(HWND w, LONG* cw, LONG* ch, LONG* bw, LONG* bh)
+{
+    RECT r;
+    *bw = g_bb_w, *bh = g_bb_h;
+    if (!*bw || !*bh || w != g_game_window || !GetClientRect(w, &r))
+        return 0;
+    *cw = r.right - r.left, *ch = r.bottom - r.top;
+    return *cw > 0 && *ch > 0 && (*cw != *bw || *ch != *bh);
+}
+
+static BOOL WINAPI my_s2c(HWND w, POINT* pt)
+{
+    BOOL ok = real_s2c(w, pt);
+    LONG cw, ch, bw, bh;
+    if (ok && pt && client_scale(w, &cw, &ch, &bw, &bh))
+        pt->x = MulDiv(pt->x, bw, cw), pt->y = MulDiv(pt->y, bh, ch);
+    return ok;
+}
+
+static BOOL WINAPI my_c2s(HWND w, POINT* pt)
+{
+    LONG cw, ch, bw, bh;
+    if (pt && client_scale(w, &cw, &ch, &bw, &bh))
+        pt->x = MulDiv(pt->x, cw, bw), pt->y = MulDiv(pt->y, ch, bh);
+    return real_c2s(w, pt);
+}
+static PointFn g_c2s_ptr = my_c2s;
+
+int stock_hook_import(const char* dll, const char* name, void* fn, void** orig); /* stock_perf.c */
+
+static void mouse_scale_hooks(void)
+{
+    if (on("XIVLEGACY_STOCK_BORDERLESS", "0"))
+        return;
+    if (!stock_hook_import("USER32.dll", "ScreenToClient", (void*)my_s2c, (void**)&real_s2c))
+    {
+        stock_say("[tune] borderless mouse: ScreenToClient import not found; clicks may land off in borderless\n");
+        return;
+    }
+    real_c2s = (PointFn)GetProcAddress(GetModuleHandleW(L"user32.dll"), "ClientToScreen");
+    static const uint8_t want[6] = { 0xFF, 0x15, 0x30, 0xE4, 0xF3, 0x00 }; /* call [ClientToScreen import] */
+    uint8_t* at = (uint8_t*)0xD31E8E;
+    DWORD old;
+    if (real_c2s && memcmp(at, want, sizeof want) == 0 && VirtualProtect(at, 6, PAGE_EXECUTE_READWRITE, &old))
+    {
+        uint32_t slot = (uint32_t)(uintptr_t)&g_c2s_ptr;
+        memcpy(at + 2, &slot, 4);
+        VirtualProtect(at, 6, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), at, 6);
+    }
+}
+
+void stock_tune_device_window(void* w)
+{
+    if (w)
+        g_game_window = (HWND)w;
+}
+
+static void borderless(void* pp, const char* where)
+{
+    DWORD* p = (DWORD*)pp; /* D3DPRESENT_PARAMETERS: hDeviceWindow [7], Windowed [8], refresh [12] */
+    if (p[8] || on("XIVLEGACY_STOCK_BORDERLESS", "0"))
+    {
+        InterlockedExchange(&g_bb_w, 0); /* the game's own window or fullscreen: no scaling */
+        InterlockedExchange(&g_bb_h, 0);
+        return;
+    }
+    HWND w = p[7] ? (HWND)(uintptr_t)p[7] : g_game_window;
+    if (w)
+        g_game_window = w;
+    InterlockedExchange(&g_bb_w, (LONG)p[0]);
+    InterlockedExchange(&g_bb_h, (LONG)p[1]);
+    p[8] = 1;
+    p[12] = 0;
+    static LONG said;
+    if (InterlockedIncrement(&said) <= 4)
+        stock_say("[tune] fullscreen %lux%lu at %s made a borderless window (XIVLEGACY_STOCK_BORDERLESS=0 for the "
+                  "game's own fullscreen)\n", (unsigned long)p[0], (unsigned long)p[1], where);
+    if (!w)
+        return;
+    MONITORINFO mi = { sizeof mi };
+    if (!GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTOPRIMARY), &mi))
+        return;
+    RECT r = mi.rcMonitor;
+    SetWindowLongPtrW(w, GWL_STYLE, (GetWindowLongPtrW(w, GWL_STYLE) & ~(LONG_PTR)(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU |
+                                                                                  WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) | WS_POPUP | WS_VISIBLE);
+    SetWindowLongPtrW(w, GWL_EXSTYLE, GetWindowLongPtrW(w, GWL_EXSTYLE) & ~(LONG_PTR)WS_EX_TOPMOST);
+    SetWindowPos(w, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    RECT c;
+    if (InterlockedIncrement(&said) <= 8 && GetClientRect(w, &c))
+        stock_say("[tune] borderless window %ldx%ld at (%ld,%ld), back buffer %lux%lu: mouse points scaled to match\n",
+                  c.right - c.left, c.bottom - c.top, r.left, r.top, (unsigned long)p[0], (unsigned long)p[1]);
+}
+
 void stock_tune_present_params(void* pp, const char* where)
 {
+    if (pp)
+        borderless(pp, where);
     const char* v = getenv("XIVLEGACY_VSYNC");
     if (!pp || !v || (*v != '0' && *v != '1'))
         return;
@@ -405,6 +519,7 @@ void stock_tune_start(void)
 {
     priority();
     fps_cap();
+    mouse_scale_hooks();
     const char* prof = getenv("XIVLEGACY_PROFILE");
     if (!prof || !*prof)
         return;

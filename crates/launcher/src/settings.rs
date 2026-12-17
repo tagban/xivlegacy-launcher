@@ -133,6 +133,11 @@ pub const SWITCHES: &[Switch] = &[
         choices: &[("Off", None), ("On", Some("1"))],
     },
     Switch {
+        name: "XIVLEGACY_STOCK_BORDERLESS",
+        help: "with XIVLEGACY_STOCK: On (the default) shows fullscreen as a borderless window, so tabbing out doesn't close the game with \"Unable to detect DirectX device\"; Off uses the game's own fullscreen",
+        choices: &[("On", None), ("Off", Some("0"))],
+    },
+    Switch {
         name: "XIVLEGACY_STOCK_HOOKS",
         help: "with XIVLEGACY_STOCK: Off leaves the original game's graphics alone (no frame timing), to tell a crash of the timing helper from one of the game",
         choices: &[("On", None), ("Off", Some("0"))],
