@@ -437,6 +437,8 @@ static int pads(int* l3r3)
     return n;
 }
 
+int stock_pad_report(char* out, size_t n); /* stock_control.c */
+
 static UINT key(WORD vk, WORD scan, DWORD flags)
 {
     INPUT in = { 0 };
@@ -518,10 +520,12 @@ static void report(const char* why)
     if (w)
         GetClientRect(w, &r);
     int l3r3;
-    char info[512];
+    char info[4096];
     int il = snprintf(info, sizeof info,
                       "platform: Windows, Square Enix's original ffxivgame.exe (no translation)\nwindow: %ldx%ld\ngamepads: %d\naudio: %s\n",
                       r.right - r.left, r.bottom - r.top, pads(&l3r3), g_audio_state);
+    if (il > 0 && il < (int)sizeof info)
+        il += stock_pad_report(info + il, sizeof info - (size_t)il);
     post("client.txt", info, (size_t)il);
     stock_say("[bug] files sent: type what happened after !bug in chat and press Enter to file the report\n");
     type_bug();
