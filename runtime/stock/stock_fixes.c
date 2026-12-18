@@ -229,10 +229,47 @@ static void guard_block_pool(Regs* r)
                   rd32(game_esp(r)), (long)n);
 }
 
+/* ---- the game's language ---------------------------------------------------------------------------
+ * With no Language value under HKLM\SOFTWARE\SquareEnix\FINAL FANTASY XIV, ffxivgame.exe (0x404F70) maps
+ * GetUserDefaultLangID to its own languages: Japanese, the English variants, German, French and two
+ * Chinese ones. Every other Windows language (Spanish, Portuguese, Italian, ...) comes out as 0, Japanese.
+ * The game only imports GetUserDefaultLangID for that, so a language it has no text for reads as US
+ * English here; one it has is left alone. */
+typedef WORD(WINAPI* LangIdFn)(void);
+static LangIdFn real_lang_id;
+
+static int game_has(WORD id)
+{
+    switch (id & 0x3FF) /* the primary language */
+    {
+    case 0x04: /* Chinese */
+    case 0x07: /* German */
+    case 0x09: /* English */
+    case 0x0C: /* French */
+    case 0x11: /* Japanese */
+        return 1;
+    }
+    return 0;
+}
+
+static WORD WINAPI my_lang_id(void)
+{
+    WORD id = real_lang_id ? real_lang_id() : 0x409;
+    static LONG said;
+    if (!game_has(id))
+    {
+        if (InterlockedIncrement(&said) == 1)
+            stock_say("[lang] Windows language %04x has no text in the game (it would pick Japanese): English instead\n", id);
+        return 0x409;
+    }
+    return id;
+}
+
 /* ---- applying them ------------------------------------------------------------------------------- */
 
 void stock_fixes_apply(void)
 {
+    stock_hook_import("KERNEL32.dll", "GetUserDefaultLangID", (void*)my_lang_id, (void**)&real_lang_id);
     const char* off = getenv("XIVLEGACY_STOCK_FIXES");
     if (off && strcmp(off, "0") == 0)
     {
