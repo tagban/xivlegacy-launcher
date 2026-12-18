@@ -281,8 +281,14 @@ void stock_fixes_apply(void)
         stock_say("[stock] no .text/.rdata in the game: fixes left out\n");
         return;
     }
+    /* test rigs: XIVLEGACY_STOCK_SKIP leaves pieces out (p patches, a actor lookup, t texture, b pool,
+     * f file hooks, e game data features), to find which one a problem follows */
+    const char* skip = getenv("XIVLEGACY_STOCK_SKIP");
+#define SKIP(c) (skip && strchr(skip, c))
+    if (skip)
+        stock_say("[stock] XIVLEGACY_STOCK_SKIP=%s: those fixes left out\n", skip);
     unsigned done = 0;
-    for (size_t i = 0; i < sizeof STOCK_PATCHES / sizeof STOCK_PATCHES[0]; ++i)
+    for (size_t i = 0; !SKIP('p') && i < sizeof STOCK_PATCHES / sizeof STOCK_PATCHES[0]; ++i)
     {
         const StockPatch* p = &STOCK_PATCHES[i];
         if (!in_text(p->va) || !in_text(p->va + p->len - 1))
@@ -296,13 +302,19 @@ void stock_fixes_apply(void)
 
     /* call 0x7D2A50 (the id map's find) */
     static const uint8_t LOOKUP[] = { 0xE8, 0xFB, 0x1C, 0x1C, 0x00 };
-    stock_detour_ex("actor id lookup check", 0x610D50, LOOKUP, sizeof LOOKUP, 0x610D55, guard_actor_lookup, 0x7D2A50);
+    if (!SKIP('a'))
+        stock_detour_ex("actor id lookup check", 0x610D50, LOOKUP, sizeof LOOKUP, 0x610D55, guard_actor_lookup, 0x7D2A50);
     /* mov al, [esi + 0xa]; cmp al, 0x80 */
     static const uint8_t TEXTURE[] = { 0x8A, 0x46, 0x0A, 0x3C, 0x80 };
-    detour("texture bind check", 0xC1D4A8, TEXTURE, sizeof TEXTURE, 0xC1D4AD, guard_texture_bind);
+    if (!SKIP('t'))
+        detour("texture bind check", 0xC1D4A8, TEXTURE, sizeof TEXTURE, 0xC1D4AD, guard_texture_bind);
     /* mov eax, [ecx + 0x80c] */
     static const uint8_t POOL[] = { 0x8B, 0x81, 0x0C, 0x08, 0x00, 0x00 };
-    detour("block pool growth", 0x77A880, POOL, sizeof POOL, 0x77A886, guard_block_pool);
-    stock_files_start();
-    stock_features_start();
+    if (!SKIP('b'))
+        detour("block pool growth", 0x77A880, POOL, sizeof POOL, 0x77A886, guard_block_pool);
+    if (!SKIP('f'))
+        stock_files_start();
+    if (!SKIP('e'))
+        stock_features_start();
+#undef SKIP
 }

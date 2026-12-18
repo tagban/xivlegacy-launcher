@@ -14,6 +14,8 @@
  * Without XIVLEGACY_CONTROL nothing runs. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <stdint.h>
+#include "stock.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -209,20 +211,147 @@ static DWORD WINAPI my_get_state(DWORD user, PadState* s)
     return r;
 }
 
-/* DirectInput: which devices the game makes (keyboard, mouse, a joystick by its GUID) */
+/* ---- a pretend Xbox 360 pad for test rigs (XIVLEGACY_FAKEPAD=1) ------------------------------------
+ * The game finds pads through DirectInput (EnumDevices), asks WMI whether each is an XInput pad
+ * (0xD32100, Microsoft's IsXInputDevice: "IG_" in a Win32_PNPEntity DeviceID) and polls those with
+ * XInputGetState. A Mac rig under Wine has no pad, so the game never polls XInput and `pad` commands
+ * do nothing. With XIVLEGACY_FAKEPAD=1 DirectInput lists one more device, CreateDevice makes it from a
+ * do-nothing object, the IsXInputDevice call answers yes for it, and XInputGetState on user 0 is the
+ * pretend pad (`pad on`). Logging: [pad] lines name the DirectInput calls the game makes, once each. */
 typedef HRESULT(WINAPI* DI8CreateFn)(HINSTANCE, DWORD, const GUID*, void**, void*);
 typedef HRESULT(WINAPI* CreateDeviceFn)(void*, const GUID*, void**, void*);
+typedef HRESULT(WINAPI* EnumDevicesFn)(void*, DWORD, void*, void*, DWORD);
+typedef BOOL(WINAPI* EnumCbFn)(const void*, void*);
 static DI8CreateFn real_di8;
 static CreateDeviceFn real_create_device;
+static EnumDevicesFn real_enum_devices;
+static int g_wide; /* the game made IDirectInput8W */
+static const GUID FAKE_INSTANCE = { 0x58c1fa4e, 0x7e57, 0x4d0e, { 0x9a, 0xd0, 0x70, 0x61, 0x64, 0x00, 0x00, 0x01 } };
+#define FAKE_PRODUCT_DATA1 0x028E045Eu /* VID 045E, PID 028E: an Xbox 360 pad */
+static const GUID FAKE_PRODUCT = { FAKE_PRODUCT_DATA1, 0, 0, { 0, 0, 'P', 'I', 'D', 'V', 'I', 'D' } };
+#define FAKE_DEVTYPE 0x00010215u /* HID | standard gamepad */
+
+static void said_once(int i, const char* what)
+{
+    static volatile LONG seen[40];
+    if (i >= 0 && i < 40 && InterlockedExchange(&seen[i], 1) == 0)
+        stock_say("[pad] pretend pad: the game called %s\n", what);
+}
+
+static void fill_instance(void* out, int wide)
+{
+    uint8_t* d = out;
+    size_t size = wide ? 0x44C : 0x244;
+    DWORD keep = *(DWORD*)d;
+    memset(d, 0, size);
+    *(DWORD*)d = keep ? keep : (DWORD)size;
+    memcpy(d + 4, &FAKE_INSTANCE, 16);
+    memcpy(d + 20, &FAKE_PRODUCT, 16);
+    memcpy(d + 36, &(DWORD){ FAKE_DEVTYPE }, 4);
+    const char* name = "Controller (XBOX 360 For Windows)";
+    for (int k = 0; name[k]; ++k)
+        if (wide)
+            ((WCHAR*)(d + 40))[k] = name[k], ((WCHAR*)(d + 40 + 520))[k] = name[k];
+        else
+            d[40 + k] = name[k], d[40 + 260 + k] = name[k];
+    uint8_t* tail = d + (wide ? 40 + 1040 : 40 + 520) + 16; /* after guidFFDriver */
+    *(WORD*)tail = 1, *(WORD*)(tail + 2) = 5;              /* HID usage page 1, usage 5: game pad */
+}
+
+/* the do-nothing device: every IDirectInputDevice8 method, stdcall with the right argument count */
+#define DEV(i, name, args, body)                                                                                 \
+    static HRESULT WINAPI dev_##name args                                                                       \
+    {                                                                                                           \
+        said_once(i, #name);                                                                                    \
+        body;                                                                                                   \
+        return 0;                                                                                               \
+    }
+static void* g_fake_dev;
+DEV(0, QueryInterface, (void* t, const GUID* g, void** o), (void)g; if (o) *o = t)
+static ULONG WINAPI dev_AddRef(void* t) { (void)t; return 2; }
+static ULONG WINAPI dev_Release(void* t) { (void)t; return 1; }
+DEV(3, GetCapabilities, (void* t, DWORD* c), (void)t; if (c) {
+    DWORD sz = c[0] ? c[0] : 44; memset(c, 0, sz); c[0] = sz; c[1] = 1 /* attached */; c[2] = FAKE_DEVTYPE;
+    c[3] = 6; c[4] = 12; c[5] = 1; })
+DEV(4, EnumObjects, (void* t, void* cb, void* ref, DWORD f), (void)t; (void)cb; (void)ref; (void)f)
+DEV(5, GetProperty, (void* t, const GUID* g, void* h), (void)t; (void)g; (void)h)
+DEV(6, SetProperty, (void* t, const GUID* g, const void* h), (void)t; (void)g; (void)h)
+DEV(7, Acquire, (void* t), (void)t)
+DEV(8, Unacquire, (void* t), (void)t)
+DEV(9, GetDeviceState, (void* t, DWORD n, void* d), (void)t; if (d) memset(d, 0, n))
+DEV(10, GetDeviceData, (void* t, DWORD sz, void* d, DWORD* io, DWORD f), (void)t; (void)sz; (void)d; (void)f; if (io) *io = 0)
+DEV(11, SetDataFormat, (void* t, const void* f), (void)t; (void)f)
+DEV(12, SetEventNotification, (void* t, HANDLE e), (void)t; (void)e)
+DEV(13, SetCooperativeLevel, (void* t, HWND w, DWORD f), (void)t; (void)w; (void)f)
+DEV(14, GetObjectInfo, (void* t, void* o, DWORD a, DWORD b), (void)t; (void)o; (void)a; (void)b; return 0x80070002)
+DEV(15, GetDeviceInfo, (void* t, void* i), (void)t; if (i) fill_instance(i, g_wide))
+DEV(16, RunControlPanel, (void* t, HWND w, DWORD f), (void)t; (void)w; (void)f)
+DEV(17, Initialize, (void* t, HINSTANCE h, DWORD v, const GUID* g), (void)t; (void)h; (void)v; (void)g)
+DEV(18, CreateEffect, (void* t, const GUID* g, const void* e, void** o, void* u), (void)t; (void)g; (void)e; (void)u; if (o) *o = NULL; return 0x80004001)
+DEV(19, EnumEffects, (void* t, void* cb, void* r, DWORD f), (void)t; (void)cb; (void)r; (void)f)
+DEV(20, GetEffectInfo, (void* t, void* i, const GUID* g), (void)t; (void)i; (void)g; return 0x80004001)
+DEV(21, GetForceFeedbackState, (void* t, DWORD* o), (void)t; if (o) *o = 0)
+DEV(22, SendForceFeedbackCommand, (void* t, DWORD f), (void)t; (void)f)
+DEV(23, EnumCreatedEffectObjects, (void* t, void* cb, void* r, DWORD f), (void)t; (void)cb; (void)r; (void)f)
+DEV(24, Escape, (void* t, void* e), (void)t; (void)e; return 0x80004001)
+DEV(25, Poll, (void* t), (void)t)
+DEV(26, SendDeviceData, (void* t, DWORD sz, const void* d, DWORD* io, DWORD f), (void)t; (void)sz; (void)d; (void)f; if (io) *io = 0)
+DEV(27, EnumEffectsInFile, (void* t, const void* n, void* cb, void* r, DWORD f), (void)t; (void)n; (void)cb; (void)r; (void)f)
+DEV(28, WriteEffectToFile, (void* t, const void* n, DWORD c, void* e, DWORD f), (void)t; (void)n; (void)c; (void)e; (void)f; return 0x80004001)
+DEV(29, BuildActionMap, (void* t, void* m, const void* u, DWORD f), (void)t; (void)m; (void)u; (void)f; return 0x80004001)
+DEV(30, SetActionMap, (void* t, void* m, const void* u, DWORD f), (void)t; (void)m; (void)u; (void)f; return 0x80004001)
+DEV(31, GetImageInfo, (void* t, void* i), (void)t; (void)i; return 0x80004001)
+static void* const FAKE_VTBL[32] = {
+    (void*)dev_QueryInterface, (void*)dev_AddRef, (void*)dev_Release, (void*)dev_GetCapabilities, (void*)dev_EnumObjects,
+    (void*)dev_GetProperty, (void*)dev_SetProperty, (void*)dev_Acquire, (void*)dev_Unacquire, (void*)dev_GetDeviceState,
+    (void*)dev_GetDeviceData, (void*)dev_SetDataFormat, (void*)dev_SetEventNotification, (void*)dev_SetCooperativeLevel,
+    (void*)dev_GetObjectInfo, (void*)dev_GetDeviceInfo, (void*)dev_RunControlPanel, (void*)dev_Initialize,
+    (void*)dev_CreateEffect, (void*)dev_EnumEffects, (void*)dev_GetEffectInfo, (void*)dev_GetForceFeedbackState,
+    (void*)dev_SendForceFeedbackCommand, (void*)dev_EnumCreatedEffectObjects, (void*)dev_Escape, (void*)dev_Poll,
+    (void*)dev_SendDeviceData, (void*)dev_EnumEffectsInFile, (void*)dev_WriteEffectToFile, (void*)dev_BuildActionMap,
+    (void*)dev_SetActionMap, (void*)dev_GetImageInfo,
+};
+static const void* g_fake_obj[1] = { FAKE_VTBL };
 
 static HRESULT WINAPI my_create_device(void* self, const GUID* g, void** out, void* outer)
 {
-    HRESULT hr = real_create_device(self, g, out, outer);
-    static LONG said;
-    if (g && InterlockedIncrement(&said) <= 16)
-        stock_say("[pad] DirectInput device %08lx-%04x-%04x made: %#lx\n", (unsigned long)g->Data1, g->Data2, g->Data3,
-                  (unsigned long)hr);
+    if (g && out && memcmp(g, &FAKE_INSTANCE, sizeof *g) == 0)
+    {
+        *out = (void*)g_fake_obj;
+        g_fake_dev = *out;
+        stock_say("[pad] pretend pad: DirectInput device made\n");
+        return 0;
+    }
+    return real_create_device(self, g, out, outer);
+}
+
+static HRESULT WINAPI my_enum_devices(void* self, DWORD type, void* cb, void* ref, DWORD flags)
+{
+    HRESULT hr = real_enum_devices(self, type, cb, ref, flags);
+    /* every device, game controllers (class 4) or game pads (type 0x15) */
+    if (hr >= 0 && cb && (type == 0 || type == 4 || (type & 0xFF) == 0x15))
+    {
+        uint8_t inst[0x44C];
+        memset(inst, 0, sizeof inst);
+        fill_instance(inst, g_wide);
+        static LONG said;
+        if (InterlockedIncrement(&said) <= 4)
+            stock_say("[pad] pretend pad: listed for EnumDevices(type %lu, flags %#lx)\n", (unsigned long)type,
+                      (unsigned long)flags);
+        ((EnumCbFn)cb)(inst, ref);
+    }
     return hr;
+}
+
+static int patch_vtbl(void** vt, int i, void* fn, void** orig)
+{
+    DWORD old;
+    if (!VirtualProtect(&vt[i], sizeof(void*), PAGE_EXECUTE_READWRITE, &old))
+        return 0;
+    *orig = vt[i];
+    vt[i] = fn;
+    VirtualProtect(&vt[i], sizeof(void*), old, &old);
+    return 1;
 }
 
 static HRESULT WINAPI my_di8(HINSTANCE inst, DWORD ver, const GUID* iid, void** out, void* outer)
@@ -230,16 +359,64 @@ static HRESULT WINAPI my_di8(HINSTANCE inst, DWORD ver, const GUID* iid, void** 
     HRESULT hr = real_di8(inst, ver, iid, out, outer);
     if (hr == 0 && out && *out && !real_create_device)
     {
+        g_wide = iid && (iid->Data1 & 0xF) == 1; /* IID_IDirectInput8A ends in 0, W in 1 */
         void** vt = *(void***)*out;
-        DWORD old;
-        if (VirtualProtect(&vt[3], sizeof(void*), PAGE_EXECUTE_READWRITE, &old))
-        {
-            real_create_device = (CreateDeviceFn)vt[3];
-            vt[3] = (void*)my_create_device;
-            VirtualProtect(&vt[3], sizeof(void*), old, &old);
-        }
+        if (patch_vtbl(vt, 3, (void*)my_create_device, (void**)&real_create_device) &&
+            patch_vtbl(vt, 4, (void*)my_enum_devices, (void**)&real_enum_devices))
+            stock_say("[pad] pretend pad: DirectInput8 (%s) will list it\n", g_wide ? "wide" : "ANSI");
     }
     return hr;
+}
+
+/* After EnumDevices in the pad setup (0xD33683, ebx = the input object): with no config.pad (written
+ * by ffxivconfig.exe's pad page) the chosen pad's GUIDs at +0x84/+0x94 are zero and the game leaves
+ * pads off. On a rig, choose the pretend pad. */
+static void guard_choose_pad(Regs* r)
+{
+    uint8_t* o = (uint8_t*)(uintptr_t)r->ebx;
+    static const uint8_t zero[16];
+    if (!stock_readable(r->ebx) || memcmp(o + 0x84, zero, 16) != 0)
+        return;
+    memcpy(o + 0x84, &FAKE_INSTANCE, 16);
+    memcpy(o + 0x94, &FAKE_PRODUCT, 16);
+    stock_say("[pad] pretend pad: chosen as the game pad (no config.pad)\n");
+}
+
+/* the pad poll (0xD337A0, ecx = the input object): why it does or doesn't reach XInputGetState */
+static void guard_pad_poll(Regs* r)
+{
+    uint32_t o = r->ecx;
+    if (!stock_readable(o) || !stock_readable(o + 0x1CE))
+        return;
+    uint8_t on = *(uint8_t*)(uintptr_t)(o + 0x1CE);
+    uint32_t a4 = *(uint32_t*)(uintptr_t)(o + 0xA4), b = *(uint32_t*)(uintptr_t)(o + 0x1C), e = *(uint32_t*)(uintptr_t)(o + 0x20);
+    uint32_t n = b && e > b ? (e - b) / 0x72C : 0;
+    uint32_t sig = on | (a4 ? 2 : 0) | (n << 2) | (GetForegroundWindow() == *(HWND*)(uintptr_t)0x137866C ? 0x80000000u : 0);
+    static uint32_t last = 0xFFFFFFFF;
+    static LONG said;
+    if (sig == last || InterlockedIncrement(&said) > 20)
+        return;
+    last = sig;
+    char devs[160] = "";
+    size_t at = 0;
+    for (uint32_t i = 0; i < n && i < 6 && at < sizeof devs - 24; ++i)
+    {
+        uint8_t* d = (uint8_t*)(uintptr_t)(b + i * 0x72C);
+        at += (size_t)snprintf(devs + at, sizeof devs - at, " [%u: xinput %u user %lu]", i, d[1], (unsigned long)*(uint32_t*)(d + 0x28));
+    }
+    stock_say("[pad] poll: pads on %u, a4 %#lx, foreground %s, %lu devices%s\n", on, (unsigned long)a4,
+              (sig & 0x80000000u) ? "yes" : "no", (unsigned long)n, devs);
+}
+
+/* after the game's IsXInputDevice(&guidProduct) call at 0xD331C7: yes for the pretend pad */
+static void guard_is_xinput(Regs* r)
+{
+    uint32_t arg = *(uint32_t*)(uintptr_t)game_esp(r);
+    if (arg && *(uint32_t*)(uintptr_t)arg == FAKE_PRODUCT_DATA1)
+    {
+        r->eax = (r->eax & ~0xFFu) | 1;
+        stock_say("[pad] pretend pad: counted as an XInput pad\n");
+    }
 }
 
 int stock_hook_import(const char* dll, const char* name, void* fn, void** orig); /* stock_perf.c */
@@ -407,8 +584,18 @@ void stock_control_start(void)
 {
     if (stock_hook_ordinal("XINPUT1_3.dll", 2, (void*)my_get_state, (void**)&real_get_state))
         stock_say("[pad] controller buttons and triggers are logged as they change\n");
-    if (getenv("XIVLEGACY_PAD_DILOG"))
-        stock_hook_import("DINPUT8.dll", "DirectInput8Create", (void*)my_di8, (void**)&real_di8);
+    if (getenv("XIVLEGACY_FAKEPAD") && strcmp(getenv("XIVLEGACY_FAKEPAD"), "1") == 0)
+    {
+        static const uint8_t CALL_IS_XINPUT[] = { 0xE8, 0x34, 0xEF, 0xFF, 0xFF }; /* call 0xD32100 */
+        if (stock_hook_import("DINPUT8.dll", "DirectInput8Create", (void*)my_di8, (void**)&real_di8))
+            stock_detour_ex("pretend pad XInput check", 0xD331C7, CALL_IS_XINPUT, sizeof CALL_IS_XINPUT, 0xD331CC,
+                            guard_is_xinput, 0xD32100);
+        static const uint8_t POLL_START[] = { 0x81, 0xEC, 0xAC, 0x00, 0x00, 0x00 }; /* sub esp, 0xAC */
+        static const uint8_t AFTER_ENUM[] = { 0xB8, 0x10, 0x00, 0x00, 0x00 }; /* mov eax, 0x10 */
+        stock_detour_ex("pretend pad choice", 0xD33683, AFTER_ENUM, sizeof AFTER_ENUM, 0xD33688, guard_choose_pad, 0);
+        stock_detour_ex("pretend pad poll log", 0xD337A0, POLL_START, sizeof POLL_START, 0xD337A6, guard_pad_poll, 0);
+        InterlockedExchange(&g_vpad, 1);
+    }
     const char* p = getenv("XIVLEGACY_CONTROL");
     if (!p || !*p)
         return;
