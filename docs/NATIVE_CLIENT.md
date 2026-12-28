@@ -29,7 +29,7 @@ rendering; performance is the work now.
 python3 tools/discover.py --game "<1.23b install>"            # once per build: meta/*.meta.json
 target/release/xivlegacy-recomp recomp --meta meta/ffxivgame.2012.09.19.0001.meta.json \
     --image generated/images/2012.09.19.0001/ffxivgame.exe --retail generated/images/2012.09.19.0001/ffxivgame.exe \
-    --out generated/c --all --patches meta/ffxivgame.2012.09.19.0001.patches.json --hooks streamlog=0x4e7290,replace_lua_protected=0xdcf140,actor_lookup=0x610d55,camera_follow=0x6163a6,texture_bind=0xc1d4a8,block_pool=0x77a880
+    --out generated/c --all --patches meta/ffxivgame.2012.09.19.0001.patches.json --hooks streamlog=0x4e7290,replace_lua_protected=0xdcf140,actor_lookup=0x610d55,camera_follow=0x6163a6,texture_bind=0xc1d4a8,block_pool=0x77a880,pick_box=0x666b35
 python3 tools/build.py boot
 build/boot "<1.23b install>" <56-character session id>
 ```
@@ -142,6 +142,7 @@ covers the display only at the display's own size, or with `XIVLEGACY_FULLSCREEN
 | `XIVLEGACY_ACTORLOOKUP=0` | Leave the camera's actor-by-id lookups unchecked (the `[actors] id lookup` check, `actor_lookup` hook): to rule it out |
 | `XIVLEGACY_TEXCHECK=0` | Leave the material texture binds unchecked (the `[textures]` check, `texture_bind` hook): to rule it out |
 | `XIVLEGACY_POOLGROW=0` | Leave the 4 x 512-byte block pool at its four blocks (the `[pools]` growth, `block_pool` hook): to rule it out |
+| `XIVLEGACY_PICKBOX=0` | No screen box for monsters whose model has no box data, as the game shipped (the `pick_box` hook; also the original exe's helper): such monsters, like Gcu103's giant juggernaut, can't be Tabbed again |
 | `XIVLEGACY_MONSTERICONS=0` / `=<id>:<icon>,...` | Monster Mode hotbar icons: keep the game's "Undefined" placeholder / set icons by hand, to try one (`[monstericons]`) |
 | `XIVLEGACY_MONSTERPOINTS=0` / `=<id>` | Monster Points and the monster vendors' shop pack 5124: leave the money and shop sheets alone / name another unused money id instead of 1000124, to try one (`[monsterpoints]`) |
 
@@ -242,6 +243,16 @@ covers the display only at the display's own size, or with `XIVLEGACY_FULLSCREEN
   more zeroed block from the guest heap, which 0x77A880 then takes and the free keeps in the pool; it
   is logged with the caller and the start of the four inline blocks (`[pools] block pool ... one
   more`).
+- Tab (0x534BD0, through 0x586640) offers only actors whose screen box is on screen. 0x666AF0
+  (CharaActor) makes that box from the actor's bounding box (+0x13C min, +0x148 max), placed with
+  bone +0x138, and posts it to the actor (event 0x4E, kept at actor +0x224). 0x65B440 loads both from
+  the model's `sbic` resource (the box, and bone `n_hara`). A model without `sbic` keeps bone -1 and a
+  zero box, and 0x666AF0 gives up at its first test (0x666B35): no screen box, so Tab never offers it.
+  Server #817: the giant juggernaut of Gcu103 (class 2202401) is one (a click took only on its body,
+  through the click's own test). The recompiler's hook at 0x666B35 (`--hooks pick_box=0x666b35`,
+  module ABI 10) gives an actor in exactly that state an out-of-range bone (0x6693C0 then uses the
+  model's own world matrix) and a 2 x 3 x 2 box at the model's feet (runtime/xiv_pickbox.h, shared
+  with the original exe's helper). Actors with box data are left as they are.
 - A FATAL or crash also logs who freed what the registers point into, the drain's batches and the
   last game packets. Crash frames name the return address, not the faulting function: check which
   call sits before "+ N" in the host disassembly. `watch <hex address> [bytes]` on the control fifo

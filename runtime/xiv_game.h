@@ -14,7 +14,7 @@
 
 #include "runtime.h"
 
-#define XIV_GAME_ABI 9 /* 2: rt_table entries carry the fast bodies (guest.h RtRegs); 3: macOS window at 0x10000000000; 4: Lua's protected call hook; 5: actor lookup hook; 6: camera follow hook; 7: locked xadd/cmpxchg/xchg atomic (XIVLEGACY_PARALLEL); 8: texture bind hook; 9: block pool hook */
+#define XIV_GAME_ABI 10 /* 2: rt_table entries carry the fast bodies (guest.h RtRegs); 3: macOS window at 0x10000000000; 4: Lua's protected call hook; 5: actor lookup hook; 6: camera follow hook; 7: locked xadd/cmpxchg/xchg atomic (XIVLEGACY_PARALLEL); 8: texture bind hook; 9: block pool hook; 10: screen box hook */
 
 typedef struct XivHostFns
 {
@@ -45,6 +45,8 @@ typedef struct XivGameModule
     GuestFn* hook_texture_bind;
     /* 0x77A880, a block taken from the 4 x 512-byte pool (recomp --hooks block_pool=0x77a880) */
     GuestFn* hook_block_pool;
+    /* 0x666B35, the first test of 0x666AF0, an actor's screen box (recomp --hooks pick_box=0x666b35) */
+    GuestFn* hook_pick_box;
     /* the module's own copies of the runtime's variables */
     unsigned char** guest_base;
     uint32_t* reloc_delta;

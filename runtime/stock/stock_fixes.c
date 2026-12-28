@@ -8,7 +8,9 @@
  *     xiv_crashlog.c: xcl_actor_lookup, xcl_texture_bind, xcl_block_pool), here as detours: a jmp
  *     at the hook point to a stub that saves the registers, calls the guard, puts them back, runs the
  *     instructions the jmp replaced and jumps back.
- * The comments at those functions in xiv_crashlog.c say what each crash was. Each site is checked
+ * The comments at those functions in xiv_crashlog.c say what each crash was. Also a screen box for
+ * monsters whose model has no box data (xiv_pickbox.h, our client's pick_box hook): Tab never offered
+ * them (the giant juggernaut of Gcu103). Each site is checked
  * against the 1.23b bytes first; a site that doesn't match is left alone and logged.
  * XIVLEGACY_STOCK_FIXES=0 leaves the game as it shipped (to rule the fixes out). */
 #define WIN32_LEAN_AND_MEAN
@@ -20,6 +22,7 @@
 
 #include "stock.h"
 #include "stock_patches.h" /* STOCK_PATCHES: { va, length, bytes } */
+#include "xiv_pickbox.h"
 
 void stock_files_start(void);    /* stock_files.c */
 void stock_features_start(void); /* stock_features.c */
@@ -229,6 +232,17 @@ static void guard_block_pool(Regs* r)
                   rd32(game_esp(r)), (long)n);
 }
 
+/* 0x666B35, the first test of 0x666AF0 (an actor's screen box): a model without box data gets one
+ * (xiv_pickbox.h). XIVLEGACY_PICKBOX=0 leaves it out. */
+static void guard_pick_box(Regs* r)
+{
+    static LONG said;
+    uint32_t c = r->ebx;
+    if (readable(c) && readable(c + PICKBOX_MAX + 12) && xiv_pickbox_fill((unsigned char*)(uintptr_t)c) &&
+        InterlockedIncrement(&said) <= 64)
+        stock_say("[pickbox] actor %08x (chara %08x) has no box data (yet): a box at its feet\n", rd32(c + 0xDC), c);
+}
+
 /* ---- the game's language ---------------------------------------------------------------------------
  * With no Language value under HKLM\SOFTWARE\SquareEnix\FINAL FANTASY XIV, ffxivgame.exe (0x404F70) maps
  * GetUserDefaultLangID to its own languages: Japanese, the English variants, German, French and two
@@ -303,6 +317,16 @@ void stock_fixes_apply(void)
     /* mov eax, [ecx + 0x80c] */
     static const uint8_t POOL[] = { 0x8B, 0x81, 0x0C, 0x08, 0x00, 0x00 };
     detour("block pool growth", 0x77A880, POOL, sizeof POOL, 0x77A886, guard_block_pool);
+    /* cmp dword ptr [ebx + 0x138], 0; and what follows: mov [esp + 0xb0], ebx; jl 0x66791E (the empty box) */
+    static const uint8_t PICK[] = { 0x83, 0xBB, 0x38, 0x01, 0x00, 0x00, 0x00 };
+    static const uint8_t PICK_NEXT[] = { 0x89, 0x9C, 0x24, 0xB0, 0x00, 0x00, 0x00, 0x0F, 0x8C, 0xD5, 0x0D, 0x00, 0x00 };
+    const char* pick = getenv("XIVLEGACY_PICKBOX");
+    if (pick && strcmp(pick, "0") == 0)
+        stock_say("[stock] screen boxes for models without box data: off (XIVLEGACY_PICKBOX=0)\n");
+    else if (memcmp((void*)(uintptr_t)0x666B3C, PICK_NEXT, sizeof PICK_NEXT) != 0)
+        stock_say("[stock] screen boxes for models without box data: not the 1.23b code at 0x666b3c, left alone\n");
+    else
+        detour("screen boxes for models without box data", 0x666B35, PICK, sizeof PICK, 0x666B3C, guard_pick_box);
     stock_files_start();
     stock_features_start();
 }
