@@ -164,8 +164,8 @@ pub const SWITCHES: &[Switch] = &[
     },
     Switch {
         name: "XIVLEGACY_STOCK_SMOOTH",
-        help: "with XIVLEGACY_STOCK: On moves the camera and characters on every drawn frame; the game's own is about 29 times a second at any frame rate, which looks like stutter",
-        choices: &[("Off", None), ("On", Some("1"))],
+        help: "with XIVLEGACY_STOCK: smooth motion. Leave it On: the camera and characters move on every drawn frame. Off is the 2010 game's own way, about 29 times a second at any frame rate, which looks like stutter",
+        choices: &[("On", None), ("Off", Some("0"))],
     },
     Switch {
         name: "XIVLEGACY_STOCK_FIXES",
@@ -529,6 +529,14 @@ mod tests {
         // a stale value in launcher.json that no choice has is left unset
         g.switches.insert("XIVLEGACY_CPUSETS".into(), "7".into());
         assert!(set(&g.env(false, 0)).is_empty());
+        g.switches.clear();
+        // smooth motion is on by default since 0.1.44: a launcher.json with 0.1.43's On reads as On
+        let smooth = SWITCHES.iter().find(|s| s.name == "XIVLEGACY_STOCK_SMOOTH").unwrap();
+        g.switches.insert("XIVLEGACY_STOCK_SMOOTH".into(), "1".into());
+        assert_eq!(smooth.choices[g.switch_index(smooth)].0, "On");
+        assert!(set(&g.env(false, 0)).is_empty());
+        g.set_switch(smooth, 1);
+        assert_eq!(set(&g.env(false, 0)), pairs(&[("XIVLEGACY_STOCK_SMOOTH", "0")]));
         g.switches.clear();
         let b = PROFILES.iter().position(|p| p.tag == "speed B").unwrap();
         assert_eq!(

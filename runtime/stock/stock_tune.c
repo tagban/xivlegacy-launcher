@@ -14,8 +14,9 @@
  *   XIVLEGACY_STOCK_PRIORITY=1  the game above normal priority, and Windows' power throttling (the
  *                               "efficiency mode" that slows background-looking work) off for it.
  *
- *   XIVLEGACY_STOCK_SMOOTH=1    the main loop (input, camera, movement) once per drawn frame instead of
- *                               about 29 times a second, so turning and running move on every frame.
+ *   XIVLEGACY_STOCK_SMOOTH=0    the main loop (input, camera, movement) at the game's own 29 rounds or so
+ *                               a second. By default it runs once per drawn frame, so turning and
+ *                               running move on every frame.
  *   XIVLEGACY_MOTIONLOG=<file>  the camera at each drawn frame, for tools/motion.py (as on the Mac).
  *
  *   XIVLEGACY_STOCK_BORDERLESS=0  the game's own exclusive fullscreen instead of a borderless window (#102).
@@ -489,9 +490,10 @@ static DWORD WINAPI profiler(void* unused)
  * characters move only in those rounds: at 60 fps each position is shown for two frames, sometimes three,
  * and a higher frame cap only repeats it more often. The fps counter is steady; turning isn't.
  *
- * XIVLEGACY_STOCK_SMOOTH=1 lets a round start when a frame has been shown, so the next frame has a new
- * position. With no frame for 33 ms (loading, a slow PC) the round starts anyway, as before. The game
- * moves things by the time that has passed, not by rounds. */
+ * So a round starts when a frame has been shown, and the next frame has a new position (on by default
+ * since 0.1.44; XIVLEGACY_STOCK_SMOOTH=0 is the game's own way). With no frame for 33 ms (loading, a
+ * slow PC) the round starts anyway, as before. The game moves things by the time that has passed, not
+ * by rounds. */
 #define MAIN_LIMIT_CALL 0x4B3E3Du
 #define MAIN_LIMIT      0xCC6D00u
 #define MAIN_ROUND_MS   33.0
@@ -527,7 +529,7 @@ static FILE* g_motion;
 static void main_loop_rate(void)
 {
     const char* log = getenv("XIVLEGACY_MOTIONLOG");
-    g_smooth = on("XIVLEGACY_STOCK_SMOOTH", "1");
+    g_smooth = !on("XIVLEGACY_STOCK_SMOOTH", "0");
     if (!g_smooth && !(log && *log))
         return;
     uint8_t* at = (uint8_t*)MAIN_LIMIT_CALL;
@@ -548,7 +550,7 @@ static void main_loop_rate(void)
     VirtualProtect(at, sizeof code, old, &old);
     FlushInstructionCache(GetCurrentProcess(), at, sizeof code);
     if (g_smooth)
-        stock_say("[tune] main loop once per drawn frame (XIVLEGACY_STOCK_SMOOTH; the game's own is 30 a second)\n");
+        stock_say("[tune] main loop once per drawn frame (XIVLEGACY_STOCK_SMOOTH=0 for the game's own 30 a second)\n");
     if (log && *log && (g_motion = fopen(log, "w")))
         stock_say("[tune] camera of each frame to %s (XIVLEGACY_MOTIONLOG)\n", log);
 }
