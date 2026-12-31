@@ -163,6 +163,11 @@ pub const SWITCHES: &[Switch] = &[
         choices: &[("Game (60)", None), ("120", Some("120")), ("144", Some("144")), ("240", Some("240")), ("1000", Some("1000"))],
     },
     Switch {
+        name: "XIVLEGACY_STOCK_SMOOTH",
+        help: "with XIVLEGACY_STOCK: On moves the camera and characters on every drawn frame; the game's own is about 29 times a second at any frame rate, which looks like stutter",
+        choices: &[("Off", None), ("On", Some("1"))],
+    },
+    Switch {
         name: "XIVLEGACY_STOCK_FIXES",
         help: "with XIVLEGACY_STOCK: Off runs the original game exactly as it shipped, without our fixes for its own crashes",
         choices: &[("On", None), ("Off", Some("0"))],

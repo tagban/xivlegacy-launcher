@@ -14,6 +14,10 @@
  *   XIVLEGACY_STOCK_PRIORITY=1  the game above normal priority, and Windows' power throttling (the
  *                               "efficiency mode" that slows background-looking work) off for it.
  *
+ *   XIVLEGACY_STOCK_SMOOTH=1    the main loop (input, camera, movement) once per drawn frame instead of
+ *                               about 29 times a second, so turning and running move on every frame.
+ *   XIVLEGACY_MOTIONLOG=<file>  the camera at each drawn frame, for tools/motion.py (as on the Mac).
+ *
  *   XIVLEGACY_STOCK_BORDERLESS=0  the game's own exclusive fullscreen instead of a borderless window (#102).
  *
  * XIVLEGACY_STOCK_LAA (a 4 GB address space instead of 2 GB) is the launcher's: it has to be set in
@@ -21,6 +25,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <tlhelp32.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -475,11 +480,112 @@ static DWORD WINAPI profiler(void* unused)
     }
 }
 
+/* --- the main loop's rate ------------------------------------------------------------------------
+ *
+ * The game's main loop (the thread that owns the window: input, the camera's controls, movement) and
+ * its frame thread run side by side. The main loop ends each round in a limiter, 0xCC6D00 (thiscall,
+ * this = its clock, one argument: rounds a second), called from one place, 0x4B3E3D, with 30. Its Sleep
+ * is rounded up, so it makes about 29 rounds a second whatever the frame rate is. The camera and the
+ * characters move only in those rounds: at 60 fps each position is shown for two frames, sometimes three,
+ * and a higher frame cap only repeats it more often. The fps counter is steady; turning isn't.
+ *
+ * XIVLEGACY_STOCK_SMOOTH=1 lets a round start when a frame has been shown, so the next frame has a new
+ * position. With no frame for 33 ms (loading, a slow PC) the round starts anyway, as before. The game
+ * moves things by the time that has passed, not by rounds. */
+#define MAIN_LIMIT_CALL 0x4B3E3Du
+#define MAIN_LIMIT      0xCC6D00u
+#define MAIN_ROUND_MS   33.0
+#define MAIN_MAX_RATE   250 /* 4 ms: the most rounds with an uncapped frame rate */
+
+typedef void(__attribute__((thiscall)) * MainLimitFn)(void* self, unsigned fps);
+static volatile LONG g_rounds;
+static HANDLE g_shown; /* a frame was shown since the last round (auto-reset) */
+static int g_smooth;
+
+static void __attribute__((thiscall)) main_limit(void* self, unsigned fps)
+{
+    static LARGE_INTEGER freq, last;
+    if (g_smooth)
+    {
+        LARGE_INTEGER now;
+        if (!freq.QuadPart)
+            QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&now);
+        double gone = last.QuadPart ? (double)(now.QuadPart - last.QuadPart) * 1000.0 / (double)freq.QuadPart : 0.0;
+        if (gone < MAIN_ROUND_MS)
+            WaitForSingleObject(g_shown, (DWORD)(MAIN_ROUND_MS - gone) + 1);
+        fps = MAIN_MAX_RATE;
+    }
+    ((MainLimitFn)MAIN_LIMIT)(self, fps); /* it keeps the loop's own clock and counters, too */
+    if (g_smooth)
+        QueryPerformanceCounter(&last);
+    InterlockedIncrement(&g_rounds);
+}
+
+static FILE* g_motion;
+
+static void main_loop_rate(void)
+{
+    const char* log = getenv("XIVLEGACY_MOTIONLOG");
+    g_smooth = on("XIVLEGACY_STOCK_SMOOTH", "1");
+    if (!g_smooth && !(log && *log))
+        return;
+    uint8_t* at = (uint8_t*)MAIN_LIMIT_CALL;
+    uint8_t want[5] = {0xE8, 0, 0, 0, 0}, code[5] = {0xE8, 0, 0, 0, 0};
+    int32_t rel = (int32_t)(MAIN_LIMIT - (MAIN_LIMIT_CALL + 5));
+    memcpy(want + 1, &rel, 4);
+    rel = (int32_t)((uint32_t)(uintptr_t)main_limit - (MAIN_LIMIT_CALL + 5));
+    memcpy(code + 1, &rel, 4);
+    DWORD old;
+    if (memcmp(at, want, sizeof want) != 0 || !(g_shown = CreateEventW(NULL, FALSE, FALSE, NULL))
+        || !VirtualProtect(at, sizeof code, PAGE_EXECUTE_READWRITE, &old))
+    {
+        stock_say("[tune] main loop: not the 1.23b code at %#x; the game keeps its own rate\n", MAIN_LIMIT_CALL);
+        g_smooth = 0;
+        return;
+    }
+    memcpy(at, code, sizeof code);
+    VirtualProtect(at, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), at, sizeof code);
+    if (g_smooth)
+        stock_say("[tune] main loop once per drawn frame (XIVLEGACY_STOCK_SMOOTH; the game's own is 30 a second)\n");
+    if (log && *log && (g_motion = fopen(log, "w")))
+        stock_say("[tune] camera of each frame to %s (XIVLEGACY_MOTIONLOG)\n", log);
+}
+
+/* as our own client's (runtime/portable/d3d9.c): time, yaw, pitch, eye, main loop rounds since the
+ * frame before. 0x013085A0 is the camera's inverse view matrix, 0x01308520 its view matrix. */
+static void motion_frame(void)
+{
+    static LARGE_INTEGER freq;
+    static LONG last;
+    static unsigned lines;
+    LARGE_INTEGER now;
+    float m[16], v[16];
+    if (!freq.QuadPart)
+        QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    memcpy(m, (const void*)0x013085A0, sizeof m);
+    memcpy(v, (const void*)0x01308520, sizeof v);
+    float fy = m[9] < -1.0f ? -1.0f : m[9] > 1.0f ? 1.0f : m[9];
+    LONG n = g_rounds;
+    fprintf(g_motion, "%.0f %.4f %.4f %.4f %.4f %.4f %ld\n", (double)now.QuadPart * 1e9 / (double)freq.QuadPart,
+            atan2f(m[8], m[10]) * 57.2957795f, asinf(fy) * 57.2957795f, -(v[0] * v[12] + v[1] * v[13] + v[2] * v[14]),
+            -(v[4] * v[12] + v[5] * v[13] + v[6] * v[14]), -(v[8] * v[12] + v[9] * v[13] + v[10] * v[14]), n - last);
+    last = n;
+    if (++lines % 30 == 0)
+        fflush(g_motion);
+}
+
 /* every shown frame, from the frame thread */
 void stock_tune_frame(void)
 {
     if (!g_frame_tid)
         g_frame_tid = GetCurrentThreadId();
+    if (g_motion)
+        motion_frame();
+    if (g_smooth)
+        SetEvent(g_shown);
 }
 
 /* XIVLEGACY_STOCK_FPSCAP=<fps>: the game's own frame limiter (0x4E8D40, called once a frame) waits
@@ -519,6 +625,7 @@ void stock_tune_start(void)
 {
     priority();
     fps_cap();
+    main_loop_rate();
     mouse_scale_hooks();
     const char* prof = getenv("XIVLEGACY_PROFILE");
     if (!prof || !*prof)
