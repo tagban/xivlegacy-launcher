@@ -52,6 +52,8 @@ for the report. A switch this client does not know is ignored, so an older clien
 | `XIVLEGACY_NOAUDIO=1` | no audio device (to tell audio stalls from graphics ones); Settings' Sound Off sets it |
 | `XIVLEGACY_VSYNC=0` / `1` | VSync over the game's choice, any back end; Settings' VSync sets it |
 | `XIVLEGACY_STOCK=1` (launcher) | start the 2010 ffxivgame.exe instead of our client |
+| `XIVLEGACY_STOCK_SMOOTH=0` / `1` | with the original game: its main loop (input, camera, movement) starts a round when a frame has been shown, so every frame has a new position; `0` leaves it at the game's own 30 rounds a second, which steps at 60 fps and above (#112). With no frame for 33 ms it goes on by itself, as before |
+| `XIVLEGACY_MOTIONLOG=<file>` | with the original game, too: the camera at each drawn frame and the main loop's rounds, for `tools/motion.py` |
 | `XIVLEGACY_CPUSETS=0` / `threads` | on a CPU whose L3 caches differ in size (Ryzen X3D) the process prefers the cores under the largest one (CPU Sets; logged as `[host] cpu sets`). `0`: Windows' choice; `threads`: only the drawing thread and the main loop |
 | `XIVLEGACY_NOPBUF=1` | every draw copies its vertices and indices into the frame's upload ring again (default: buffers the game made without `D3DUSAGE_DYNAMIC` are kept on the GPU and drawn from) |
 | `XIVLEGACY_PARALLEL=0` / `1` | the main loop runs beside the guest lock (`docs/PARALLEL.md`); on by default on Windows since 0.1.39, `0` turns it off |
